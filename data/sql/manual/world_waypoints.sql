@@ -1,4 +1,3 @@
-USE azc_world_ashbringer;
 
 CREATE TABLE IF NOT EXISTS `playerbot_dungeon_waypoint` (
   `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,

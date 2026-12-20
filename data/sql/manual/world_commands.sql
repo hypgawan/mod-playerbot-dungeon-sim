@@ -1,4 +1,3 @@
-USE azc_world_ashbringer;
 
 DELETE FROM `command` WHERE `name` IN (
     'dng-sim',
