@@ -2018,15 +2018,24 @@ public:
 
     static bool HandleMissionDungeons(ChatHandler* handler)
     {
+        using namespace PBDSim;
+        // Every vanilla 5-man (max_level <= 60 keeps TBC / WotLK templates out for now;
+        // lift that bound when those dungeons are enabled for missions). The list is
+        // filtered exactly like a dispatch is (disables table + progression gate), so
+        // the board never offers a dungeon StartGuildMission would then refuse.
         QueryResult rows = WorldDatabase.Query(
-            "SELECT id, name, min_level, max_level FROM playerbot_dungeon_template "
-            "WHERE is_raid = 0 AND max_level = 60 AND min_level >= 52 ORDER BY target_level, id");
+            "SELECT id, name, min_level, max_level, map_id FROM playerbot_dungeon_template "
+            "WHERE is_raid = 0 AND max_level <= 60 ORDER BY min_level, max_level, id");
+        handler->SendSysMessage("GBM|DUNGEON_BEGIN");
         uint32 count = 0;
         if (rows)
         {
             do
             {
                 Field* f = rows->Fetch();
+                uint32 const mapId = f[4].Get<uint32>();
+                if (!IsMapAvailable(mapId) || !IsAllowedByProgression(mapId))
+                    continue;
                 handler->PSendSysMessage("GBM|DUNGEON|{}|{}|{}|{}", f[0].Get<uint32>(),
                     f[1].Get<std::string>(), uint32(f[2].Get<uint8>()), uint32(f[3].Get<uint8>()));
                 ++count;

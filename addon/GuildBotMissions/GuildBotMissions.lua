@@ -31,29 +31,66 @@ local dropdown = CreateFrame("Frame", "GuildBotMissionsDungeonDropDown", GBM, "U
 dropdown:SetPoint("TOPLEFT", 78, -43)
 UIDropDownMenu_SetWidth(dropdown, 230)
 
+-- Fallback list (all vanilla 5-mans: id, name, min level, max level), used until the
+-- server answers `.dngsim mission dungeons`. The server list replaces it.
 local dungeons = {
-    {18, "Blackrock Depths"}, {19, "Lower Blackrock Spire"},
-    {20, "Upper Blackrock Spire"}, {21, "Dire Maul East"},
-    {22, "Dire Maul West"}, {23, "Dire Maul North"},
-    {24, "Scholomance"}, {25, "Stratholme"},
+    {1, "Ragefire Chasm", 13, 18}, {3, "Deadmines", 15, 24},
+    {2, "Wailing Caverns", 17, 24}, {4, "Shadowfang Keep", 20, 30},
+    {5, "Blackfathom Deeps", 22, 30}, {6, "The Stockade", 22, 32},
+    {7, "Gnomeregan", 28, 38}, {8, "Razorfen Kraul", 28, 38},
+    {9, "Scarlet Monastery Graveyard", 28, 38}, {10, "Scarlet Monastery Library", 32, 40},
+    {11, "Scarlet Monastery Armory", 35, 42}, {13, "Razorfen Downs", 37, 46},
+    {12, "Scarlet Monastery Cathedral", 38, 45}, {14, "Uldaman", 40, 48},
+    {15, "Zul'Farrak", 44, 54}, {16, "Maraudon", 46, 55},
+    {17, "Sunken Temple", 50, 56}, {18, "Blackrock Depths", 52, 60},
+    {19, "Lower Blackrock Spire", 55, 60}, {21, "Dire Maul East", 55, 60},
+    {22, "Dire Maul West", 56, 60}, {23, "Dire Maul North", 57, 60},
+    {20, "Upper Blackrock Spire", 58, 60}, {24, "Scholomance", 58, 60},
+    {25, "Stratholme", 58, 60},
 }
 local selectedId = 25
+local pendingDungeons = nil
+local roster = nil            -- nil = not received yet; else { {name, level, role, ready}, ... }
+
+local function FindDungeon(id)
+    for _, d in ipairs(dungeons) do
+        if d[1] == id then return d end
+    end
+end
+
+local function DungeonText(d)
+    return string.format("%s (%d-%d)", d[2], d[3], d[4])
+end
+
+local function RequestRefresh()
+    SendChatMessage(".dngsim mission roster", "SAY")
+    SendChatMessage(".dngsim mission status", "SAY")
+end
+
+local UpdateReadiness   -- defined below; it needs the dispatch button and the roster panel
+
+local function SelectDungeon(id, skipRefresh)
+    local d = FindDungeon(id) or dungeons[1]
+    if not d then return end
+    selectedId = d[1]
+    if GuildBotMissionsDB then GuildBotMissionsDB.selectedId = selectedId end
+    UIDropDownMenu_SetSelectedValue(dropdown, selectedId)
+    UIDropDownMenu_SetText(dropdown, DungeonText(d))
+    if UpdateReadiness then UpdateReadiness() end
+    if not skipRefresh then RequestRefresh() end   -- picking a dungeon refreshes the board by itself
+end
 
 UIDropDownMenu_Initialize(dropdown, function()
-    for _, dungeon in ipairs(dungeons) do
+    for _, d in ipairs(dungeons) do
         local info = UIDropDownMenu_CreateInfo()
-        info.text = dungeon[2]
-        info.value = dungeon[1]
-        info.func = function(self)
-            selectedId = self.value
-            UIDropDownMenu_SetSelectedValue(dropdown, self.value)
-            UIDropDownMenu_SetText(dropdown, self:GetText())
-        end
+        info.text = DungeonText(d)
+        info.value = d[1]
+        info.checked = (d[1] == selectedId)
+        info.func = function(self) SelectDungeon(self.value) end
         UIDropDownMenu_AddButton(info)
     end
 end)
-UIDropDownMenu_SetSelectedValue(dropdown, selectedId)
-UIDropDownMenu_SetText(dropdown, "Stratholme")
+SelectDungeon(selectedId, true)
 
 local dispatch = CreateFrame("Button", nil, GBM, "UIPanelButtonTemplate")
 dispatch:SetSize(120, 24)
@@ -67,10 +104,7 @@ local refresh = CreateFrame("Button", nil, GBM, "UIPanelButtonTemplate")
 refresh:SetSize(80, 22)
 refresh:SetPoint("TOPLEFT", 24, -87)
 refresh:SetText("Refresh")
-refresh:SetScript("OnClick", function()
-    SendChatMessage(".dngsim mission roster", "SAY")
-    SendChatMessage(".dngsim mission status", "SAY")
-end)
+refresh:SetScript("OnClick", RequestRefresh)
 
 local status = GBM:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 status:SetPoint("LEFT", refresh, "RIGHT", 12, 0)
@@ -97,7 +131,6 @@ missionText:SetJustifyH("LEFT")
 missionText:SetJustifyV("TOP")
 
 local rosterLines, missionLines = {}, {}
-local readyTank, readyHealer, readyDps, busyBots = 0, 0, 0, 0
 local function RefreshText()
     rosterText:SetText(table.concat(rosterLines, "\n"))
     missionText:SetText(table.concat(missionLines, "\n"))
@@ -109,43 +142,76 @@ local function Split(message)
     return fields
 end
 
+-- Counts only the bots the server will actually accept for the SELECTED dungeon:
+-- idle ones whose level is inside its range (StartGuildMission applies the same rule).
+UpdateReadiness = function()
+    local d = FindDungeon(selectedId)
+    if not roster or not d then
+        rosterLines = { "|cffaaaaaaChecking your guild roster...|r" }
+        status:SetText("Reading the guild roster...")
+        dispatch:Disable()
+        RefreshText()
+        return
+    end
+    local tank, healer, dps, busy, outOfRange = 0, 0, 0, 0, 0
+    for _, b in ipairs(roster) do
+        if not b.ready then
+            busy = busy + 1
+        elseif b.level < d[3] or b.level > d[4] then
+            outOfRange = outOfRange + 1
+        elseif b.role == "tank" then tank = tank + 1
+        elseif b.role == "healer" then healer = healer + 1
+        else dps = dps + 1 end
+    end
+    rosterLines = {
+        string.format("|cffffffffTank|r     %d ready", tank),
+        string.format("|cffffffffHealer|r   %d ready", healer),
+        string.format("|cffffffffDPS|r      %d ready", dps),
+        "",
+        string.format("|cffaaaaaa%d idle bots outside level %d-%d|r", outOfRange, d[3], d[4]),
+        string.format("|cffaaaaaa%d bots currently busy|r", busy),
+        "",
+        "The server automatically chooses",
+        "1 tank, 1 healer, and 3 DPS.",
+    }
+    if tank >= 1 and healer >= 1 and dps >= 3 then
+        status:SetText("|cff55ff55Party ready for " .. d[2] .. ". Dispatch when you like.|r")
+        dispatch:Enable()
+    else
+        status:SetText("|cffffaa00Need 1 tank, 1 healer and 3 DPS of level " .. d[3] .. "-" .. d[4] .. ".|r")
+        dispatch:Disable()
+    end
+    RefreshText()
+end
+
 local function SystemFilter(_, _, message)
     if string.sub(message or "", 1, 4) ~= "GBM|" then return false end
     local f = Split(message)
-    if f[2] == "ROSTER_BEGIN" then
+    if f[2] == "DUNGEON_BEGIN" then
+        pendingDungeons = {}
+    elseif f[2] == "DUNGEON" then
+        pendingDungeons = pendingDungeons or {}
+        table.insert(pendingDungeons, { tonumber(f[3]), f[4], tonumber(f[5]) or 1, tonumber(f[6]) or 60 })
+    elseif f[2] == "DUNGEON_END" then
+        if pendingDungeons and #pendingDungeons > 0 then
+            dungeons = pendingDungeons
+            if not FindDungeon(selectedId) then selectedId = dungeons[1][1] end
+            SelectDungeon(selectedId, true)
+        end
+        pendingDungeons = nil
+    elseif f[2] == "ROSTER_BEGIN" then
+        roster = {}
         rosterLines = {}
-        readyTank, readyHealer, readyDps, busyBots = 0, 0, 0, 0
         RefreshText()
     elseif f[2] == "MISSION_BEGIN" then
         missionLines = {}
         RefreshText()
     elseif f[2] == "ROSTER" then
-        if f[6] == "ready" then
-            if f[5] == "tank" then readyTank = readyTank + 1
-            elseif f[5] == "healer" then readyHealer = readyHealer + 1
-            else readyDps = readyDps + 1 end
-        else
-            busyBots = busyBots + 1
-        end
+        roster = roster or {}
+        table.insert(roster, { name = f[3], level = tonumber(f[4]) or 0, role = f[5], ready = (f[6] == "ready") })
     elseif f[2] == "ROSTER_END" then
-        rosterLines = {
-            string.format("|cffffffffTank|r     %d ready", readyTank),
-            string.format("|cffffffffHealer|r   %d ready", readyHealer),
-            string.format("|cffffffffDPS|r      %d ready", readyDps),
-            "",
-            string.format("|cffaaaaaa%d bots currently busy|r", busyBots),
-            "",
-            "The server automatically chooses",
-            "1 tank, 1 healer, and 3 DPS."
-        }
-        if readyTank >= 1 and readyHealer >= 1 and readyDps >= 3 then
-            status:SetText("|cff55ff55Party ready. Choose a mission and dispatch.|r")
-            dispatch:Enable()
-        else
-            status:SetText("|cffffaa00Need 1 tank, 1 healer, and 3 ready DPS.|r")
-            dispatch:Disable()
-        end
-        RefreshText()
+        roster = roster or {}
+        UpdateReadiness()
     elseif f[2] == "MISSION" then
         table.insert(missionLines, string.format("%s\n  %ss remaining  rewards %s/%s", f[4], f[5], f[6], f[7]))
     elseif f[2] == "MISSION_END" then
@@ -166,11 +232,21 @@ end
 ChatFrame_AddMessageEventFilter("CHAT_MSG_SYSTEM", SystemFilter)
 
 GBM:SetScript("OnShow", function()
-    rosterLines, missionLines = {}, {}
-    dispatch:Disable()
-    RefreshText()
-    SendChatMessage(".dngsim mission roster", "SAY")
-    SendChatMessage(".dngsim mission status", "SAY")
+    roster, missionLines = nil, {}
+    UpdateReadiness()
+    SendChatMessage(".dngsim mission dungeons", "SAY")
+    RequestRefresh()
+end)
+
+-- Saved choice: SavedVariables are only available once ADDON_LOADED fires.
+local loader = CreateFrame("Frame")
+loader:RegisterEvent("ADDON_LOADED")
+loader:SetScript("OnEvent", function(_, _, name)
+    if name ~= "GuildBotMissions" then return end
+    GuildBotMissionsDB = GuildBotMissionsDB or {}
+    if GuildBotMissionsDB.selectedId and FindDungeon(GuildBotMissionsDB.selectedId) then
+        SelectDungeon(GuildBotMissionsDB.selectedId, true)
+    end
 end)
 
 SLASH_GUILDBOTMISSIONS1 = "/gbm"
