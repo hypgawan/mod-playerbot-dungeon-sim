@@ -81,13 +81,7 @@ namespace DungeonClearControl
 // Self-contained "bot is busy" registry (mod mod-playerbots master has no shared bus).
 #include "BotActivityRegistry.h"
 
-// Optional: mod-individual-progression. Without it the gate below is a no-op.
-#if defined(__has_include)
-#  if __has_include("IndividualProgression.h")
-#    include "IndividualProgression.h"
-#    define PBDSIM_HAS_IPP 1
-#  endif
-#endif
+#include "IpBridge.h"   // mod-individual-progression access (see header: enum clash)
 
 using namespace Acore::ChatCommands;
 
@@ -325,8 +319,7 @@ namespace PBDSim
     // Returns false when the gate is inactive (policy 0, IP absent or disabled).
     static bool ReferenceProgression(uint8& state)
     {
-#ifdef PBDSIM_HAS_IPP
-        if (ProgressionPolicy == 0 || !sIndividualProgression->enabled)
+        if (ProgressionPolicy == 0 || !PbDsimIp::IsEnabled())
             return false;
 
         int value;
@@ -343,21 +336,17 @@ namespace PBDSim
                 Player* p = pair.second;
                 if (!p || !p->IsInWorld() || !IsHumanPlayer(p))
                     continue;
-                best = std::max(best, int(sIndividualProgression->GetPlayerProgressionFromQuests(p)));
+                best = std::max(best, PbDsimIp::GetState(p));
             }
             if (best >= 0)
                 g_lastHumanState = best;
             value = g_lastHumanState >= 0 ? g_lastHumanState : int(ProgressionOfflineState);
         }
 
-        if (sIndividualProgression->progressionLimit > 0)
-            value = std::min(value, sIndividualProgression->progressionLimit);
+        if (PbDsimIp::Limit() > 0)
+            value = std::min(value, PbDsimIp::Limit());
         state = uint8(std::max(0, value));
         return true;
-#else
-        (void)state;
-        return false;
-#endif
     }
 
     // Per-map "state that must be completed to enter", from the world table
@@ -1890,10 +1879,8 @@ namespace PBDSim
         ProgressionFixedState = std::min<uint32>(18, sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.ProgressionFixedState", 0));
         ProgressionOfflineState = std::min<uint32>(18, sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.ProgressionOfflineState", 0));
         g_gateLoaded = false;   // re-read the gate table on the next pick (`.reload config`)
-#ifndef PBDSIM_HAS_IPP
-        if (ProgressionPolicy != 0)
+        if (ProgressionPolicy != 0 && !PbDsimIp::IsCompiledIn())
             LOG_WARN("module", "[DungeonSim] ProgressionPolicy is set but mod-individual-progression is not built in; gate disabled.");
-#endif
         AnnounceLfgChat = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.AnnounceLfgChat", true);
         AnnounceGeneralChat = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.AnnounceGeneralChat", true);
         AnnounceTradeChat = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.AnnounceTradeChat", false);
