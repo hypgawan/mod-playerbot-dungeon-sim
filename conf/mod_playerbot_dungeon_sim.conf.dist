@@ -312,3 +312,45 @@ PlayerbotDungeonSim.StageInCity = 1
 #        How long a group loiters in the city before entering.  Default: 40
 #
 PlayerbotDungeonSim.StageSeconds = 40
+
+###################################################################################################
+# INDIVIDUAL PROGRESSION GATE
+###################################################################################################
+
+#
+#    PlayerbotDungeonSim.ProgressionPolicy
+#        Limits the content bots may run to what mod-individual-progression says is
+#        unlocked. Needs mod-individual-progression built in and enabled; otherwise
+#        the gate does nothing.
+#          0 = off
+#          1 = follow the HIGHEST progression among online human players. On a solo
+#              server this is simply your own character; with several humans the
+#              furthest-along one wins.
+#          2 = fixed state, see ProgressionFixedState
+#        The last value seen is remembered while the human is offline. IP's own
+#        IndividualProgression.ProgressionLimit is always honored as a ceiling.
+#        Per-map requirements live in the world table playerbot_dungeon_progression_gate.
+#
+#        Default: 1
+#
+
+PlayerbotDungeonSim.ProgressionPolicy = 1
+
+#
+#    PlayerbotDungeonSim.ProgressionFixedState
+#        Policy 2 only. A ProgressionState number, 0 (start) to 18 (WotLK tier 5).
+#
+#        Default: 0
+#
+
+PlayerbotDungeonSim.ProgressionFixedState = 0
+
+#
+#    PlayerbotDungeonSim.ProgressionOfflineState
+#        Policy 1 only. State used when no human has been online since the server
+#        started (nothing remembered yet). 0 keeps bots in classic 5-mans.
+#
+#        Default: 0
+#
+
+PlayerbotDungeonSim.ProgressionOfflineState = 0

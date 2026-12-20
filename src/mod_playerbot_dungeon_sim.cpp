@@ -74,12 +74,20 @@ namespace DungeonClearControl
 #include <mutex>
 #include <shared_mutex>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
-// Canonical reservation bus is BotActivityMgr in mod-playerbots.
-// This header is a compatibility shim (Owner::DungeonSim).
+// Self-contained "bot is busy" registry (mod mod-playerbots master has no shared bus).
 #include "BotActivityRegistry.h"
+
+// Optional: mod-individual-progression. Without it the gate below is a no-op.
+#if defined(__has_include)
+#  if __has_include("IndividualProgression.h")
+#    include "IndividualProgression.h"
+#    define PBDSIM_HAS_IPP 1
+#  endif
+#endif
 
 using namespace Acore::ChatCommands;
 
@@ -126,6 +134,12 @@ namespace PBDSim
 
     // ---- raids / sim mode ----
     static uint32   SimDurationMinutes = 30;     // offscreen raid "run" length before award
+    // ---- Individual Progression gate ----
+    // 0 = off, 1 = follow the highest progression among online human players
+    // (solo server: that is YOUR character), 2 = fixed state from the conf.
+    static uint32   ProgressionPolicy = 1;
+    static uint32   ProgressionFixedState = 0;      // policy 2
+    static uint32   ProgressionOfflineState = 0;    // policy 1, no human online and nothing cached yet
     static bool     RequireRealAttunement = false; // gate raids on the actual attune quest
 
     // ---- social / LFG ----
@@ -292,6 +306,91 @@ namespace PBDSim
     }
 
     static bool IsMapAvailable(uint32 mapId);  // defined below; used by LoadTemplates
+    // ------------------------------------------------- progression gate
+    // The state the bots are allowed to play up to, in mod-individual-progression
+    // terms (ProgressionState: 0 = start ... 18 = WotLK tier 5; the value means
+    // "this much is COMPLETED"). Policy 1 reads the highest state among online
+    // human players, so on a solo server it is exactly the player's own
+    // progression and with several humans the furthest-along one wins. The last
+    // value seen is remembered, so bots keep their level of access while the
+    // human is offline; after a restart with nobody online, ProgressionOfflineState
+    // applies until the first human logs in. IP's own ProgressionLimit is honored.
+    static int g_lastHumanState = -1;
+
+    static bool IsHumanPlayer(Player* p)
+    {
+        return p && (!GET_PLAYERBOT_AI(p) || IsSelfBot(p));
+    }
+
+    // Returns false when the gate is inactive (policy 0, IP absent or disabled).
+    static bool ReferenceProgression(uint8& state)
+    {
+#ifdef PBDSIM_HAS_IPP
+        if (ProgressionPolicy == 0 || !sIndividualProgression->enabled)
+            return false;
+
+        int value;
+        if (ProgressionPolicy == 2)
+        {
+            value = int(ProgressionFixedState);
+        }
+        else
+        {
+            int best = -1;
+            std::shared_lock<std::shared_mutex> lock(*HashMapHolder<Player>::GetLock());
+            for (auto const& pair : ObjectAccessor::GetPlayers())
+            {
+                Player* p = pair.second;
+                if (!p || !p->IsInWorld() || !IsHumanPlayer(p))
+                    continue;
+                best = std::max(best, int(sIndividualProgression->GetPlayerProgressionFromQuests(p)));
+            }
+            if (best >= 0)
+                g_lastHumanState = best;
+            value = g_lastHumanState >= 0 ? g_lastHumanState : int(ProgressionOfflineState);
+        }
+
+        if (sIndividualProgression->progressionLimit > 0)
+            value = std::min(value, sIndividualProgression->progressionLimit);
+        state = uint8(std::max(0, value));
+        return true;
+#else
+        (void)state;
+        return false;
+#endif
+    }
+
+    // Per-map "state that must be completed to enter", from the world table
+    // playerbot_dungeon_progression_gate. A map with no row is never gated.
+    static std::unordered_map<uint32, uint8> g_gate;
+    static bool g_gateLoaded = false;
+
+    static void LoadGateTable()
+    {
+        g_gate.clear();
+        g_gateLoaded = true;
+        if (QueryResult res = WorldDatabase.Query("SELECT map_id, required_state FROM playerbot_dungeon_progression_gate"))
+        {
+            do
+            {
+                Field* f = res->Fetch();
+                g_gate[f[0].Get<uint32>()] = f[1].Get<uint8>();
+            } while (res->NextRow());
+        }
+        LOG_INFO("module", "[DungeonSim] Progression gate: {} map rules loaded.", g_gate.size());
+    }
+
+    static bool IsAllowedByProgression(uint32 mapId)
+    {
+        uint8 state = 0;
+        if (!ReferenceProgression(state))
+            return true;
+        if (!g_gateLoaded)
+            LoadGateTable();
+        auto it = g_gate.find(mapId);
+        return it == g_gate.end() || state >= it->second;
+    }
+
     static std::vector<DungeonTemplate> LoadTemplates(uint8 level, bool isRaid, std::vector<uint32> const& mapFilter)
     {
         std::vector<DungeonTemplate> out;
@@ -330,7 +429,7 @@ namespace PBDSim
             d.ey = f[7].Get<float>();
             d.ez = f[8].Get<float>();
             d.eo = f[9].Get<float>();
-            if (IsMapAvailable(d.mapId))          // honor the disables table
+            if (IsMapAvailable(d.mapId) && IsAllowedByProgression(d.mapId))   // disables table + progression gate
                 out.push_back(d);
         } while (res->NextRow());
         return out;
@@ -992,7 +1091,7 @@ namespace PBDSim
         out.groupSize = f[5].Get<uint8>();
         out.ex = f[6].Get<float>(); out.ey = f[7].Get<float>();
         out.ez = f[8].Get<float>(); out.eo = f[9].Get<float>();
-        return IsMapAvailable(out.mapId);
+        return IsMapAvailable(out.mapId) && IsAllowedByProgression(out.mapId);
     }
 
     static bool StartGuildMission(Player* owner, uint32 dungeonId, GuildMission& created, std::string& error)
@@ -1787,6 +1886,14 @@ namespace PBDSim
 
         SimDurationMinutes = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.SimDurationMinutes", 30);
         RequireRealAttunement = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.RequireRealAttunement", false);
+        ProgressionPolicy = std::min<uint32>(2, sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.ProgressionPolicy", 1));
+        ProgressionFixedState = std::min<uint32>(18, sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.ProgressionFixedState", 0));
+        ProgressionOfflineState = std::min<uint32>(18, sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.ProgressionOfflineState", 0));
+        g_gateLoaded = false;   // re-read the gate table on the next pick (`.reload config`)
+#ifndef PBDSIM_HAS_IPP
+        if (ProgressionPolicy != 0)
+            LOG_WARN("module", "[DungeonSim] ProgressionPolicy is set but mod-individual-progression is not built in; gate disabled.");
+#endif
         AnnounceLfgChat = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.AnnounceLfgChat", true);
         AnnounceGeneralChat = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.AnnounceGeneralChat", true);
         AnnounceTradeChat = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.AnnounceTradeChat", false);
