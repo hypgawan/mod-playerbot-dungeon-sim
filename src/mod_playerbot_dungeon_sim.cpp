@@ -63,10 +63,12 @@
  // module needs no include path into mod-dungeon-clear — both compile into the
  // shared `modules` static library, so the linker resolves the symbol directly.
  // (Definition: mod-dungeon-clear/src/Ai/Dungeon/DungeonClear/Action/DungeonClearChatActions.cpp,
- //  declared in mod-dungeon-clear/src/DungeonClearAutoStart.h.)
+ //  declared in mod-dungeon-clear/src/DungeonClearAutoStart.h — both come from the
+ //  autonomous-bot-runs patch; upstream jrad7/mod-dungeon-clear does not have them.)
 namespace DungeonClearControl
 {
     bool StartAutonomousClear(Player* anyGroupMember);
+    bool IsClearActive(Player* anyGroupMember);
 }
 
 #include <algorithm>
@@ -461,20 +463,17 @@ namespace PBDSim
     // crash (mod_playerbot_dungeon_sim.cpp line 348).
     static bool ClearStillActive(Run const& run)
     {
+        // Ask mod-dungeon-clear itself. The old standalone "dungeon clear enabled"
+        // context value no longer exists (the flag moved into DcRunState), so
+        // reading it returned null and every run looked finished on its first tick.
+        // IsClearActive resolves the run owner through the group, dead tank or not,
+        // so any one living in-world member is enough; we try them all in case one
+        // is mid-teleport.
         for (ObjectGuid const& g : run.members)
         {
             Player* m = ObjectAccessor::FindPlayer(g);
-            if (!m || !m->IsInWorld())
-                continue;
-            PlayerbotAI* ai = GET_PLAYERBOT_AI(m);
-            if (!ai)
-                continue;
-            AiObjectContext* ctx = ai->GetAiObjectContext();
-            if (!ctx)
-                continue;
-            if (auto* v = ctx->GetValue<bool>("dungeon clear enabled"))
-                if (v->Get())
-                    return true;
+            if (m && m->IsInWorld() && DungeonClearControl::IsClearActive(m))
+                return true;
         }
         return false;
     }
@@ -605,14 +604,14 @@ namespace PBDSim
 
     static bool ClassAllowed(ItemTemplate const* p, uint8 cls)
     {
-        if (p->AllowableClass == -1)
+        if (p->AllowableClass == uint32(-1))
             return true;
         return (uint32(p->AllowableClass) & (1u << (cls - 1))) != 0;
     }
 
     static bool RaceAllowed(ItemTemplate const* p, uint8 race)
     {
-        if (p->AllowableRace == -1)
+        if (p->AllowableRace == uint32(-1))
             return true;
         return (uint32(p->AllowableRace) & (1u << (race - 1))) != 0;
     }
@@ -711,7 +710,7 @@ namespace PBDSim
 
     // The guaranteed reward pool is separate from ordinary corpse/chest loot.
     // By default it belongs only to accounts whose username begins with
-    // AiPlayerbot.RandomBotAccountPrefix. This is deliberately broader and more
+    // Playerbots.RandomBotAccountPrefix. This is deliberately broader and more
     // stable than IsRandomBot: a prefixed account qualifies even when it is not
     // currently assigned to the online random-bot rotation.
     static bool EligibleForBonusGear(Player* bot)
@@ -1810,11 +1809,15 @@ namespace PBDSim
     static void LoadPrefixedBotAccounts()
     {
         g_prefixedBotAccounts.clear();
+        // mod-playerbots master names this key Playerbots.RandomBotAccountPrefix; older
+        // builds used AiPlayerbot.RandomBotAccountPrefix. Try the current name, then the
+        // legacy one (silently), then fall back to playerbots' own default.
         std::string const prefix = sConfigMgr->GetOption<std::string>(
-            "AiPlayerbot.RandomBotAccountPrefix", "rndbot");
+            "Playerbots.RandomBotAccountPrefix",
+            sConfigMgr->GetOption<std::string>("AiPlayerbot.RandomBotAccountPrefix", "rndbot", false));
         if (prefix.empty())
         {
-            LOG_WARN("module", "[DungeonSim] AiPlayerbot.RandomBotAccountPrefix is empty; "
+            LOG_WARN("module", "[DungeonSim] Playerbots.RandomBotAccountPrefix is empty; "
                 "support-bot personal loot will match no accounts.");
             return;
         }
@@ -1860,8 +1863,11 @@ namespace PBDSim
         LegendaryMinItemLevel = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.LegendaryMinItemLevel", 70);
 
         PersonalLootEnabled = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.PersonalLoot.Enable", true);
+        // ItemsPerBoss is the legacy name of ItemsPerKill. It is only the default of the
+        // current key, so read it without the "missing property" log it would otherwise
+        // print on every load even when ItemsPerKill is set.
         PersonalLootItemsPerKill = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.PersonalLoot.ItemsPerKill",
-            sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.PersonalLoot.ItemsPerBoss", 1));
+            sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.PersonalLoot.ItemsPerBoss", 1, false));
         PersonalLootRange = sConfigMgr->GetOption<float>("PlayerbotDungeonSim.PersonalLoot.Range", 200.0f);
 
         LoadPrefixedBotAccounts();

@@ -125,7 +125,7 @@ PlayerbotDungeonSim.AwardEnabled = 1
 #
 #    PlayerbotDungeonSim.AwardPrefixedBotsOnly
 #        Restrict the guaranteed bonus gear pool to characters on accounts whose
-#        username starts with AiPlayerbot.RandomBotAccountPrefix (normally
+#        username starts with Playerbots.RandomBotAccountPrefix (normally
 #        "rndbot"). Every non-prefixed account keeps normal dungeon/raid loot but
 #        never receives these extra generated upgrades. Strongly recommended.
 #        Default: 1

@@ -13,23 +13,26 @@ into the world.
 
 ---
 
-## ⚠️ Requires a forked mod-dungeon-clear
+## ⚠️ Requires a patched mod-dungeon-clear
 
-This module hands real 5-man runs to **mod-dungeon-clear** by calling
-`DungeonClearControl::StartAutonomousClear(...)`. That entry point does **not**
-exist in upstream mod-dungeon-clear — it is added by **my fork**:
+This module hands real 5-man runs to **mod-dungeon-clear** through two entry points that do **not** exist in upstream `jrad7/mod-dungeon-clear`:
 
-> **You must use my fork of mod-dungeon-clear:**
-> `https://github.com/<your-user>/mod-dungeon-clear`  ← *(update this link)*
-
-If you build against upstream mod-dungeon-clear you will get a **linker error**:
-
-```
-unresolved external symbol "bool DungeonClearControl::StartAutonomousClear(class Player *)"
+```cpp
+bool DungeonClearControl::StartAutonomousClear(Player* anyGroupMember);
+bool DungeonClearControl::IsClearActive(Player* anyGroupMember);
 ```
 
-That is the signal you're on the wrong dungeon-clear. Install the fork and set
-`DungeonClear.AllowAutonomousBotRuns = 1` in its config.
+They are added by the `autonomous-bot-runs` patch (`0001-Add-StartAutonomousClear-IsClearActive-entry-points-*.patch`, based on upstream `dced92d`):
+
+```
+cd modules/mod-dungeon-clear
+git am /path/to/0001-Add-StartAutonomousClear-IsClearActive-entry-points-*.patch
+```
+
+Then set `DungeonClear.AllowAutonomousBotRuns = 1` in `mod_dungeon_clear.conf`. The switch is server-side only, and a party containing any real player or self-bot is never started this way.
+
+Building against unpatched upstream fails at link time with
+`unresolved external symbol DungeonClearControl::StartAutonomousClear` / `IsClearActive`.
 
 ---
 
@@ -54,11 +57,11 @@ That is the signal you're on the wrong dungeon-clear. Install the fork and set
   upgrade(s) pulled from the dungeon/raid bosses' real `creature_loot_template`
   drops, filtered by class/race/level and only when it beats the current item.
   Plus gold and a tier credit. By default this bonus pool is account-separated:
-  only accounts beginning with `AiPlayerbot.RandomBotAccountPrefix` qualify, so
+  only accounts beginning with `Playerbots.RandomBotAccountPrefix` qualify, so
   every non-prefixed account retains normal loot without generated bonus gear.
 - **Player-led personal loot for support bots.** When a real player's group
   kills any creature—including world, dungeon, and raid trash—each nearby character on an account beginning with the configured
-  `AiPlayerbot.RandomBotAccountPrefix` gets
+  `Playerbots.RandomBotAccountPrefix` gets
   an independent roll from that creature's real loot template and may auto-equip one
   usable upgrade. This private roll never changes the corpse, master-loot panel,
   or shared drops available to players and player-owned bots. Participating
@@ -82,27 +85,24 @@ That is the signal you're on the wrong dungeon-clear. Install the fork and set
 
 ## Requirements
 
-- AzerothCore (with the Eluna/module system) built on your platform.
-- mod-playerbots.
-- **My fork of mod-dungeon-clear** (see the notice above), with
-  `DungeonClear.AllowAutonomousBotRuns = 1`.
+- An AzerothCore build with the **mod-playerbots** master branch (the `IsSelfBot(Player*)` / `IsRealPlayer(Player*)` API).
+- **mod-dungeon-clear** with the autonomous-bot-runs patch above, and `DungeonClear.AllowAutonomousBotRuns = 1`.
+- Optional: **mod-individual-progression** (see the conf, `ProgressionPolicy`).
+
+No other module is needed: the "bot is busy" registry (`src/BotActivityRegistry.h`) is self-contained.
 
 ## Installation
 
-```bash
+```
 cd azerothcore/modules
-git clone https://github.com/<your-user>/mod-playerbot-dungeon-sim
-git clone https://github.com/<your-user>/mod-dungeon-clear    # the fork
-# re-run CMake configure, then rebuild
+git clone https://github.com/<you>/mod-playerbot-dungeon-sim
+git clone https://github.com/<you>/mod-dungeon-clear   # upstream + the patch
+# re-run CMake configure (sources are globbed at configure time), then rebuild
 ```
 
-1. Apply the SQL in `sql/` (the `playerbot_dungeon_progression` table goes on the
-   **characters** database).
-2. Ensure `src/BotActivityRegistry.h` is byte-identical across this, the world-PvP,
-   and the artisans modules.
-3. Copy the `.conf.dist` to your config and tune it.
-4. Copy `addon/GuildBotMissions/` into the client's `Interface/AddOns/` folder,
-   then open the mission board with `/gbm`.
+1. SQL under `data/sql/` is picked up by AzerothCore's DB updater (`db-world/`, `db-characters/`). If you apply it by hand, see `data/sql/manual/README_MANUAL_SQL.txt`. The `playerbot_dungeon_progression` table lives in the **characters** database.
+2. Copy `conf/mod_playerbot_dungeon_sim.conf.dist` to your config directory and tune it.
+3. Copy `addon/GuildBotMissions/` into the client's `Interface/AddOns/` folder, then open the mission board with `/gbm`.
 
 ## Commands
 
