@@ -15,23 +15,19 @@ into the world.
 
 ## ⚠️ Requires a patched mod-dungeon-clear
 
-This module hands real 5-man runs to **mod-dungeon-clear** through two entry points that do **not** exist in upstream `jrad7/mod-dungeon-clear`:
+This module drives real 5-man runs and reads their state through entry points that do **not** exist in upstream `jrad7/mod-dungeon-clear`:
 
 ```cpp
-bool DungeonClearControl::StartAutonomousClear(Player* anyGroupMember);
-bool DungeonClearControl::IsClearActive(Player* anyGroupMember);
+bool DungeonClearControl::StartAutonomousClear(Player* anyGroupMember);   // start a clear for an all-bot group
+bool DungeonClearControl::IsClearActive(Player* anyGroupMember);          // is it still running?
+bool DungeonClearControl::DescribeClear(Player* anyGroupMember, ClearSnapshot& out);  // state, boss progress (monitoring)
 ```
 
-They are added by the `autonomous-bot-runs` patch (`0001-Add-StartAutonomousClear-IsClearActive-entry-points-*.patch`, based on upstream `dced92d`):
-
-```
-cd modules/mod-dungeon-clear
-git am /path/to/0001-Add-StartAutonomousClear-IsClearActive-entry-points-*.patch
-```
+They are provided by the patched fork of mod-dungeon-clear (see Installation), not by upstream.
 
 Then set `DungeonClear.AllowAutonomousBotRuns = 1` in `mod_dungeon_clear.conf`. The switch is server-side only, and a party containing any real player or self-bot is never started this way.
 
-Building against unpatched upstream fails at link time with
+Building against unpatched upstream fails with a missing header (`DungeonClearMonitor.h`) or, at link time, with
 `unresolved external symbol DungeonClearControl::StartAutonomousClear` / `IsClearActive`.
 
 ---
@@ -108,13 +104,73 @@ git clone https://github.com/<you>/mod-dungeon-clear   # upstream + the patch
 
 | Command | Access | Description |
 |---|---|---|
-| `.dngsim status` | GM | List active runs and their state |
+| `.dngsim status` | GM | List active runs, recent runs and guild missions |
+| `.dngsim status <id>` | GM | Detail of one run (active or recent) or one guild mission, see [Monitoring](#monitoring) |
 | `.dngsim start` | GM | Force a run to form now |
 | `.dngsim stop <runId>` | GM | Recall a run |
 | `.dngsim join [runId]` | Player | Join a forming 5-man |
 | `.dngsim mission roster` | Player | List eligible support bots in your guild |
 | `.dngsim mission send <templateId>` | Player | Dispatch an automatic five-bot party |
 | `.dngsim mission status` | Player | Show your guild's active missions |
+| `.dngsim mission detail <missionId>` | Player | Machine-readable detail of one of your guild's missions (for addons) |
+
+## Monitoring
+
+`.dngsim status` lists what is going on. `.dngsim status <id>` opens one run or guild mission. Run ids are small
+numbers (`#12`); guild mission ids are long (`#1700000000123`), so the two never clash.
+
+```
+Run #12 Stratholme (map 329) - clearing - 16m 40s elapsed
+Mode: real 5-man | Guild: 7 | Bots: 5 | Leader: Thorgar
+Clear: fighting_boss - Fighting Baroness Anastari.
+Next boss: Baroness Anastari | Bosses: 3/9 | Skipped: 1 | Stall: none
+Bots:
+  Thorgar      L60  Warrior      tank   alive 100%  @ Stratholme
+  Sylvana      L60  Priest       healer alive 82%  @ Stratholme
+  Arkan        L60  Mage         dps    DEAD  @ Stratholme
+Timeline (last 4 of 4):
+  [14m 32s] Created, staging in a city (5 bots)
+  [14m 40s] Clear started (5 inside)
+  [14m 40s] Instance already had 1/9 bosses killed
+  [14m 52s] Boss killed (3/9)
+```
+
+What you get:
+
+- **Clear state and boss progress** come straight from mod-dungeon-clear (the same status the in-game addon shows).
+  They are available for real 5-man runs while the clear is running.
+- **Bots**: name, level, class, role, alive / dead / offline, health and map.
+- **Timeline**: a sampled history (every 2 seconds). Fine-grained clear states such as pulling and moving are collapsed
+  into `advancing`; boss fights, rests, looting, stalls, blocked doors and pauses are kept. The first boss count of a
+  run is a baseline, so a reused, partly cleared instance does not look like instant kills.
+- **Outcome**: when a run ends, its result is recorded (`Cleared`, `Ended before all bosses were killed`, `Timed out`,
+  `Stopped by a GM`, ...). The last 10 finished runs stay inspectable until the server restarts.
+
+Things worth knowing:
+
+- Rewards are still given whenever the clear *started*, whatever the outcome. The outcome line tells you which kind of
+  run it was; the reward rule itself is unchanged.
+- Simulated raids and guild missions are timed, offscreen simulations. They have a bot list but **no clear state**,
+  because nothing is actually being cleared.
+- Finished runs and timelines live in memory only and are lost on restart. Guild missions are saved in the database and
+  resume.
+
+### Addon protocol
+
+`.dngsim mission detail <missionId>` answers with system messages that an addon can parse. It only works for missions
+of the caller's own guild.
+
+```
+GBM|MDETAIL_BEGIN|<missionId>
+GBM|MDETAIL|<missionId>|<dungeon>|<dungeonId>|<secondsLeft>|<totalSeconds>|<rewarded>|<members>
+GBM|MBOT|<missionId>|<name>|<level>|<classId>|<role>|<online 0/1>|<rewarded 0/1>     (one per bot)
+GBM|MDETAIL_END|<missionId>
+```
+
+`role` is `1` tank, `2` healer, `3` dps, `0` unknown. Errors come back as `GBM|ERROR|<text>`.
+
+`.dngsim mission status` lines carry two extra trailing fields, `<totalSeconds>|<dungeonId>`, so an addon can draw an
+exact progress bar. Older addons ignore them.
 
 ## Configuration
 

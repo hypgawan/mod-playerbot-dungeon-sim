@@ -77,6 +77,7 @@ namespace DungeonClearControl
 #include <shared_mutex>
 #include <string>
 #include <unordered_map>
+#include <deque>
 #include <unordered_set>
 #include <vector>
 
@@ -84,6 +85,9 @@ namespace DungeonClearControl
 #include "BotActivityRegistry.h"
 
 #include "IpBridge.h"   // mod-individual-progression access (see header: enum clash)
+#include "CharacterCache.h"
+#include "DsimMonitorUtil.h"
+#include "DungeonClearMonitor.h"   // DungeonClearControl::DescribeClear (needs the patched mod-dungeon-clear)
 
 using namespace Acore::ChatCommands;
 
@@ -191,9 +195,61 @@ namespace PBDSim
         uint32 totalMs = 0;
         bool clearStarted = false;
         bool midAnnounced = false;   // re-advertised once mid-staging
+
+        // ---- monitoring (read by `.dngsim status <id>`; never changes behaviour) ----
+        DsimMon::Timeline timeline;   // notable events, oldest dropped
+        uint32 sampleMs = 0;          // time since the last dungeon-clear sample
+        std::string lastClearCategory;
+        uint32 bossesKilled = 0;      // last sampled boss progress
+        uint32 bossesTotal = 0;
+        bool bossBaselineSet = false; // the first sample is a baseline, not a kill
+        std::string outcome;          // set when the run ends
     };
 
     static std::vector<Run> g_runs;
+
+    // One bot as shown by the monitoring commands.
+    struct BotLine
+    {
+        ObjectGuid guid;
+        std::string name;
+        uint8 level = 0;
+        uint8 classId = 0;
+        uint8 role = 0;        // 1 tank, 2 healer, 3 dps, 0 unknown
+        bool online = false;
+        bool alive = false;
+        uint32 hpPct = 0;
+        std::string place;     // map name, when online
+        bool rewarded = false; // guild missions only
+    };
+
+    // A run that has ended, kept (with its bots as they were) so it can still be inspected.
+    struct FinishedRun
+    {
+        Run run;
+        std::vector<BotLine> bots;
+    };
+
+    static constexpr size_t FinishedRunHistory = 10;
+    static std::deque<FinishedRun> g_finishedRuns;
+
+    // Monitoring primitives, declared early because run creation already records events.
+    static constexpr uint32 ClearSampleMs = 2000;   // how often a clearing run is sampled
+
+    static void Note(Run& run, std::string text)
+    {
+        run.timeline.Push(run.totalMs / IN_MILLISECONDS, std::move(text));
+    }
+
+    // Moves a run to the return phase and records why (the first reason wins).
+    static void EndRun(Run& run, std::string outcome)
+    {
+        if (run.outcome.empty())
+            run.outcome = std::move(outcome);
+        Note(run, "Run ending: " + run.outcome);
+        run.state = RUN_RETURNING;
+        run.stateMs = 0;
+    }
     static uint64 g_nextRunId = 1;
     static std::unordered_set<uint32> g_prefixedBotAccounts;
 
@@ -208,6 +264,7 @@ namespace PBDSim
         uint32 endsAt = 0;
         std::vector<uint32> members;
         std::unordered_set<uint32> rewarded;
+        std::unordered_map<uint32, uint8> roles;   // 1 tank, 2 healer, 3 dps (persisted with the member)
     };
 
     static std::vector<GuildMission> g_guildMissions;
@@ -1017,13 +1074,14 @@ namespace PBDSim
             mission.startedAt = f[5].Get<uint32>();
             mission.endsAt = f[6].Get<uint32>();
             QueryResult members = CharacterDatabase.Query(
-                "SELECT guid, rewarded FROM playerbot_guild_mission_member WHERE mission_id = {}", mission.id);
+                "SELECT guid, rewarded, role FROM playerbot_guild_mission_member WHERE mission_id = {}", mission.id);
             if (members)
             {
                 do
                 {
                     uint32 const guid = members->Fetch()[0].Get<uint32>();
                     mission.members.push_back(guid);
+                    mission.roles[guid] = members->Fetch()[2].Get<uint8>();
                     if (members->Fetch()[1].Get<uint8>())
                         mission.rewarded.insert(guid);
                     else
@@ -1168,6 +1226,7 @@ namespace PBDSim
             uint32 const guid = c->guid.GetCounter();
             uint8 const role = c == tank ? 1 : c == healer ? 2 : 3;
             created.members.push_back(guid);
+            created.roles[guid] = role;
             SaveGuildMissionMember(created.id, guid, role, false);
             BotActivity::Reserve(guid);
         }
@@ -1547,6 +1606,8 @@ namespace PBDSim
         else
             run.state = RUN_ENTERING;
 
+        Note(run, std::string(run.state == RUN_STAGING ? "Created, staging in a city (" : "Created, entering the dungeon (")
+            + std::to_string(run.members.size()) + " bots)");
         g_runs.push_back(run);
 
         ReserveRunBots(run);
@@ -1580,6 +1641,7 @@ namespace PBDSim
 
         run.guildId = ComputeGroupGuild(run.members, run.leaderGuid);
         run.state = RUN_SIMMING;
+        Note(run, "Created, simulated raid (" + std::to_string(run.members.size()) + " bots)");
         g_runs.push_back(run);
 
         ReserveRunBots(run);
@@ -1651,6 +1713,233 @@ namespace PBDSim
         return present;
     }
 
+    // ------------------------------------------------------------------ monitoring
+    // Everything in this block only READS state (plus the per-run timeline); it never
+    // changes how runs or missions behave.
+
+    static char const* StateLabel(uint8 state)
+    {
+        switch (state)
+        {
+            case RUN_STAGING:   return "staging";
+            case RUN_ENTERING:  return "entering";
+            case RUN_CLEARING:  return "clearing";
+            case RUN_SIMMING:   return "sim-raid";
+            default:            return "returning";
+        }
+    }
+
+    static std::string BossProgress(uint32 killed, uint32 total)
+    {
+        return total ? std::to_string(killed) + "/" + std::to_string(total) : std::string("unknown");
+    }
+
+    // Samples dungeon-clear for a clearing run: boss progress and a coarse state history.
+    static void SampleClear(Run& run, Player* leader)
+    {
+        DungeonClearControl::ClearSnapshot snap;
+        if (!leader || !DungeonClearControl::DescribeClear(leader, snap) || !snap.found)
+            return;
+
+        if (snap.bossesTotal > 0)
+        {
+            if (!run.bossBaselineSet)
+            {
+                // Bosses already dead when sampling began (a reused, partly cleared instance)
+                // are not kills made by this run.
+                run.bossBaselineSet = true;
+                if (snap.bossesKilled > 0)
+                    Note(run, "Instance already had " + BossProgress(snap.bossesKilled, snap.bossesTotal) + " bosses killed");
+            }
+            else if (snap.bossesKilled > run.bossesKilled)   // the instance mask only grows
+                Note(run, "Boss killed (" + BossProgress(snap.bossesKilled, snap.bossesTotal) + ")");
+            run.bossesKilled = std::max(run.bossesKilled, snap.bossesKilled);
+            run.bossesTotal = snap.bossesTotal;
+        }
+
+        if (snap.enabled && !snap.state.empty())
+        {
+            std::string const category = DsimMon::StateCategory(snap.state);
+            if (category != run.lastClearCategory)
+            {
+                run.lastClearCategory = category;
+                Note(run, "Clear: " + category + (snap.detail.empty() ? std::string() : " - " + snap.detail));
+            }
+        }
+    }
+
+    // Human summary of how a clear ended. Rewards do not depend on it: AwardRun fires
+    // whenever the clear started.
+    static std::string DescribeResult(Run const& run, bool timedOut)
+    {
+        std::string const bosses = run.bossesTotal
+            ? " (" + BossProgress(run.bossesKilled, run.bossesTotal) + " bosses)" : std::string();
+        if (timedOut)
+            return "Timed out" + bosses;
+        if (run.bossesTotal > 0 && run.bossesKilled >= run.bossesTotal)
+            return "Cleared" + bosses;
+        if (run.bossesTotal > 0)
+            return "Ended before all bosses were killed" + bosses;
+        return "Clear ended (boss count unavailable)";
+    }
+
+    static BotLine MakeBotLine(ObjectGuid guid, uint8 fallbackRole)
+    {
+        BotLine b;
+        b.guid = guid;
+        Player* p = ObjectAccessor::FindPlayer(guid);
+        if (p && p->IsInWorld())
+        {
+            b.online = true;
+            b.name = p->GetName();
+            b.level = p->GetLevel();
+            b.classId = p->getClass();
+            b.role = PlayerbotAI::IsTank(p) ? 1 : PlayerbotAI::IsHeal(p) ? 2 : 3;
+            b.alive = p->IsAlive();
+            b.hpPct = uint32(p->GetHealthPct() + 0.5f);
+            if (Map* map = p->GetMap())
+                if (char const* mapName = map->GetMapName())
+                    b.place = mapName;
+            return b;
+        }
+        // Offline: the character cache still knows who it is.
+        if (CharacterCacheEntry const* e = sCharacterCache->GetCharacterCacheByGuid(guid))
+        {
+            b.name = e->Name;
+            b.level = e->Level;
+            b.classId = e->Class;
+        }
+        else
+            b.name = "guid " + std::to_string(guid.GetCounter());
+        b.role = fallbackRole;   // the live role needs the player in world
+        return b;
+    }
+
+    static std::string FormatBotLine(BotLine const& b)
+    {
+        std::string line = "  " + DsimMon::PadRight(b.name, 13)
+            + DsimMon::PadRight("L" + std::to_string(b.level), 5)
+            + DsimMon::PadRight(DsimMon::ClassName(b.classId), 13)
+            + DsimMon::PadRight(DsimMon::RoleName(b.role), 7);
+        if (!b.online)
+            line += "offline";
+        else if (!b.alive)
+            line += "DEAD";
+        else
+            line += "alive " + std::to_string(b.hpPct) + "%";
+        if (!b.place.empty())
+            line += "  @ " + b.place;
+        if (b.rewarded)
+            line += "  [rewarded]";
+        return line;
+    }
+
+    static void ArchiveRun(Run const& run)
+    {
+        FinishedRun finished;
+        finished.run = run;
+        if (finished.run.outcome.empty())
+            finished.run.outcome = "Recalled";
+        for (ObjectGuid const& g : run.members)
+            finished.bots.push_back(MakeBotLine(g, 0));
+        g_finishedRuns.push_back(std::move(finished));
+        while (g_finishedRuns.size() > FinishedRunHistory)
+            g_finishedRuns.pop_front();
+    }
+
+    // Detail view of a run. `bots` are live lines for a running run, the saved snapshot for a
+    // finished one. Returns one string per output line.
+    static std::vector<std::string> RenderRun(Run const& run, std::vector<BotLine> const& bots, bool finished)
+    {
+        std::vector<std::string> out;
+        uint32 const elapsed = run.totalMs / IN_MILLISECONDS;
+        out.push_back("Run #" + std::to_string(run.id) + " " + run.name + " (map " + std::to_string(run.mapId) + ") - "
+            + (finished ? "finished" : StateLabel(run.state)) + " - " + DsimMon::FormatDuration(elapsed)
+            + (finished ? " total" : " elapsed"));
+
+        std::string leaderName = "?";
+        for (BotLine const& b : bots)
+            if (b.guid == run.leaderGuid)
+                leaderName = b.name;
+        out.push_back(std::string("Mode: ") + (run.mode == RUN_MODE_REAL ? "real 5-man" : "simulated raid (offscreen)")
+            + " | Guild: " + (run.guildId ? std::to_string(run.guildId) : std::string("none"))
+            + " | Bots: " + std::to_string(run.members.size()) + " | Leader: " + leaderName);
+
+        if (finished)
+            out.push_back("Outcome: " + run.outcome);
+        else if (run.mode == RUN_MODE_REAL && run.state == RUN_CLEARING)
+        {
+            DungeonClearControl::ClearSnapshot snap;
+            Player* leader = ObjectAccessor::FindPlayer(run.leaderGuid);
+            if (leader && DungeonClearControl::DescribeClear(leader, snap) && snap.found)
+            {
+                out.push_back("Clear: " + (snap.state.empty() ? std::string("unknown") : snap.state)
+                    + (snap.paused ? " [paused]" : "") + (snap.detail.empty() ? std::string() : " - " + snap.detail));
+                out.push_back("Next boss: " + (snap.nextBossName.empty() ? std::string("none") : snap.nextBossName)
+                    + " | Bosses: " + BossProgress(snap.bossesKilled, snap.bossesTotal)
+                    + " | Skipped: " + std::to_string(snap.skippedBosses)
+                    + " | Stall: " + (snap.stallReason.empty() ? std::string("none") : snap.stallReason));
+            }
+            else
+                out.push_back("Clear: no active dungeon-clear run found for this group");
+        }
+        else if (run.mode == RUN_MODE_SIM)
+            out.push_back("Phase: simulated (timed, then rewards; no live clear state)");
+        else
+            out.push_back(std::string("Phase: ") + StateLabel(run.state) + " ("
+                + DsimMon::FormatDuration(run.stateMs / IN_MILLISECONDS) + " in this phase)");
+
+        if (finished && run.bossesTotal > 0)
+            out.push_back("Bosses: " + BossProgress(run.bossesKilled, run.bossesTotal));
+
+        out.push_back("Bots:");
+        for (BotLine const& b : bots)
+            out.push_back(FormatBotLine(b));
+
+        auto const events = run.timeline.Last(12);
+        out.push_back("Timeline (last " + std::to_string(events.size()) + " of " + std::to_string(run.timeline.Size()) + "):");
+        for (DsimMon::TimelineEvent const& e : events)
+            out.push_back("  [" + DsimMon::FormatDuration(e.atSeconds) + "] " + e.text);
+        return out;
+    }
+
+    static std::vector<BotLine> MissionBotLines(GuildMission const& mission)
+    {
+        std::vector<BotLine> lines;
+        for (uint32 const guid : mission.members)
+        {
+            auto const role = mission.roles.find(guid);
+            BotLine b = MakeBotLine(ObjectGuid::Create<HighGuid::Player>(guid), role != mission.roles.end() ? role->second : 0);
+            // A stored role is what the dispatcher chose; prefer it over a live guess.
+            if (role != mission.roles.end() && role->second != 0)
+                b.role = role->second;
+            b.rewarded = mission.rewarded.count(guid) != 0;
+            lines.push_back(std::move(b));
+        }
+        return lines;
+    }
+
+    static std::vector<std::string> RenderMission(GuildMission const& mission)
+    {
+        std::vector<std::string> out;
+        uint32 const now = uint32(GameTime::GetGameTime().count());
+        uint32 const left = mission.endsAt > now ? mission.endsAt - now : 0;
+        uint32 const total = mission.endsAt > mission.startedAt ? mission.endsAt - mission.startedAt : 0;
+        out.push_back("Guild mission #" + std::to_string(mission.id) + " " + mission.dungeonName + " - "
+            + (left ? "in progress, " + DsimMon::FormatDuration(left) + " left of " + DsimMon::FormatDuration(total)
+                    : std::string("time is up, waiting for rewards")));
+        std::string ownerName = "guid " + std::to_string(mission.ownerGuid);
+        if (CharacterCacheEntry const* e = sCharacterCache->GetCharacterCacheByGuid(ObjectGuid::Create<HighGuid::Player>(mission.ownerGuid)))
+            ownerName = e->Name;
+        out.push_back("Guild: " + std::to_string(mission.guildId) + " | Sent by: " + ownerName
+            + " | Bots: " + std::to_string(mission.members.size()) + ", rewarded: " + std::to_string(mission.rewarded.size()));
+        out.push_back("Type: simulated mission (timed rewards, no live dungeon run, so there is no clear state)");
+        out.push_back("Bots:");
+        for (BotLine const& b : MissionBotLines(mission))
+            out.push_back(FormatBotLine(b));
+        return out;
+    }
+
     static void AdvanceRun(Run& run, uint32 diff)
     {
         run.stateMs += diff;
@@ -1660,7 +1949,7 @@ namespace PBDSim
         if (!leader || !leader->IsInWorld())
         {
             // Leader vanished (logout). Recall whoever is left and tear down.
-            run.state = RUN_RETURNING;
+            EndRun(run, "Leader left the world");
         }
 
         switch (run.state)
@@ -1676,6 +1965,7 @@ namespace PBDSim
             }
             if (run.stateMs > StageSeconds * IN_MILLISECONDS)
             {
+                Note(run, "Staging done, heading to the dungeon");
                 run.state = RUN_ENTERING;
                 run.stateMs = 0;
             }
@@ -1737,6 +2027,7 @@ namespace PBDSim
                     run.clearStarted = true;
                     run.state = RUN_CLEARING;
                     run.stateMs = 0;
+                    Note(run, "Clear started (" + std::to_string(insideAlive) + " inside)");
                     LOG_INFO("module", "[DungeonSim] Run #{} {}: clear started ({} inside).",
                         run.id, run.name, insideAlive);
                 }
@@ -1744,21 +2035,25 @@ namespace PBDSim
                 {
                     LOG_WARN("module", "[DungeonSim] Run #{} {}: could not start clear (no elected tank?). Recalling.",
                         run.id, run.name);
-                    run.state = RUN_RETURNING;
-                    run.stateMs = 0;
+                    EndRun(run, "Clear could not start (no elected tank)");
                 }
             }
             else if (timedOut)
             {
                 LOG_WARN("module", "[DungeonSim] Run #{} {}: only {} bot(s) made it inside; recalling.",
                     run.id, run.name, insideAlive);
-                run.state = RUN_RETURNING;
-                run.stateMs = 0;
+                EndRun(run, "Only " + std::to_string(insideAlive) + " bot(s) made it inside");
             }
             break;
         }
         case RUN_CLEARING:
         {
+            run.sampleMs += diff;
+            if (run.sampleMs >= ClearSampleMs)
+            {
+                run.sampleMs = 0;
+                SampleClear(run, leader);
+            }
             bool const active = ClearStillActive(run);
             bool const timedOut = run.stateMs > MaxRunMinutes * MINUTE * IN_MILLISECONDS;
             if (!active || timedOut)
@@ -1767,10 +2062,11 @@ namespace PBDSim
                 // party's gearing/progression regardless of how live looting went.
                 if (run.clearStarted)
                     AwardRun(run);
-                LOG_INFO("module", "[DungeonSim] Run #{} {} finished ({}).",
-                    run.id, run.name, timedOut ? "timeout" : "clear ended");
-                run.state = RUN_RETURNING;
-                run.stateMs = 0;
+                // One last read: the final boss may have died since the previous sample.
+                SampleClear(run, leader);
+                std::string const result = DescribeResult(run, timedOut);
+                LOG_INFO("module", "[DungeonSim] Run #{} {} finished: {}.", run.id, run.name, result);
+                EndRun(run, result);
             }
             break;
         }
@@ -1783,13 +2079,13 @@ namespace PBDSim
                 AwardRun(run);
                 LOG_INFO("module", "[DungeonSim] Sim raid #{} {} completed; awarded.",
                     run.id, run.name);
-                run.state = RUN_RETURNING;
-                run.stateMs = 0;
+                EndRun(run, "Completed (rewards awarded)");
             }
             break;
         }
         case RUN_RETURNING:
         {
+            ArchiveRun(run);   // snapshot the bots while they are still grouped
             ReturnAndDisband(run);
             run.id = 0;  // flag for removal by the caller
             break;
@@ -1979,6 +2275,7 @@ public:
             { "dungeons", HandleMissionDungeons, SEC_PLAYER, Console::No },
             { "send",     HandleMissionSend,     SEC_PLAYER, Console::No },
             { "status",   HandleMissionStatus,   SEC_PLAYER, Console::No },
+            { "detail",   HandleMissionDetail,   SEC_PLAYER, Console::No },
         };
         static ChatCommandTable sub =
         {
@@ -2079,9 +2376,13 @@ public:
             {
                 if (mission.guildId != owner->GetGuildId())
                     continue;
-                handler->PSendSysMessage("GBM|MISSION|{}|{}|{}|{}|{}", mission.id, mission.dungeonName,
+                // GBM|MISSION|id|name|secondsLeft|rewarded|members|totalSeconds|dungeonId
+                // (the last two are optional extras: older addons ignore them)
+                handler->PSendSysMessage("GBM|MISSION|{}|{}|{}|{}|{}|{}|{}", mission.id, mission.dungeonName,
                     mission.endsAt > now ? mission.endsAt - now : 0,
-                    uint32(mission.rewarded.size()), uint32(mission.members.size()));
+                    uint32(mission.rewarded.size()), uint32(mission.members.size()),
+                    mission.endsAt > mission.startedAt ? mission.endsAt - mission.startedAt : 0,
+                    mission.dungeonId);
                 ++count;
             }
         }
@@ -2089,23 +2390,113 @@ public:
         return true;
     }
 
-    static bool HandleStatus(ChatHandler* handler)
+    // .dngsim status            list active runs, recent runs and guild missions
+    // .dngsim status <id>       detail of a run (active or recent) or of a guild mission
+    static bool HandleStatus(ChatHandler* handler, Optional<std::string> idArg)
     {
         using namespace PBDSim;
-        if (g_runs.empty())
+        auto send = [handler](std::vector<std::string> const& lines)
         {
-            handler->SendSysMessage("DungeonSim: no active runs.");
+            for (std::string const& line : lines)
+                handler->PSendSysMessage("{}", line);
+        };
+
+        if (idArg && !idArg->empty())
+        {
+            uint64 id = 0;
+            if (!DsimMon::ParseId(*idArg, id))
+            {
+                handler->SendSysMessage("Usage: .dngsim status [run id | mission id]");
+                return true;
+            }
+            for (Run const& r : g_runs)
+            {
+                if (r.id != id)
+                    continue;
+                std::vector<BotLine> bots;
+                for (ObjectGuid const& g : r.members)
+                    bots.push_back(MakeBotLine(g, 0));
+                send(RenderRun(r, bots, false));
+                return true;
+            }
+            for (FinishedRun const& f : g_finishedRuns)
+            {
+                if (f.run.id == id)
+                {
+                    send(RenderRun(f.run, f.bots, true));
+                    return true;
+                }
+            }
+            for (GuildMission const& m : g_guildMissions)
+            {
+                if (m.id == id)
+                {
+                    send(RenderMission(m));
+                    return true;
+                }
+            }
+            handler->PSendSysMessage("DungeonSim: no active run, recent run or guild mission with id {} "
+                "(only the last {} finished runs are kept).", id, uint32(FinishedRunHistory));
             return true;
         }
+
+        if (g_runs.empty())
+            handler->SendSysMessage("DungeonSim: no active runs.");
         for (Run const& r : g_runs)
+            handler->PSendSysMessage("#{} {} - {} - {} bots - {} in state.",
+                r.id, r.name, StateLabel(r.state), uint32(r.members.size()), r.stateMs / IN_MILLISECONDS);
+
+        if (!g_finishedRuns.empty())
         {
-            char const* st = r.state == RUN_STAGING ? "staging"
-                : r.state == RUN_ENTERING ? "entering"
-                : r.state == RUN_CLEARING ? "clearing"
-                : r.state == RUN_SIMMING ? "sim-raid" : "returning";
-            handler->PSendSysMessage("#{} {} — {} — {} bots — {}s in state.",
-                r.id, r.name, st, uint32(r.members.size()), r.stateMs / IN_MILLISECONDS);
+            handler->SendSysMessage("Recent runs (newest first):");
+            for (auto it = g_finishedRuns.rbegin(); it != g_finishedRuns.rend(); ++it)
+                handler->PSendSysMessage("  #{} {} - {} - {}", it->run.id, it->run.name, it->run.outcome,
+                    DsimMon::FormatDuration(it->run.totalMs / IN_MILLISECONDS));
         }
+
+        if (!g_guildMissions.empty())
+        {
+            uint32 const now = uint32(GameTime::GetGameTime().count());
+            handler->SendSysMessage("Guild missions:");
+            for (GuildMission const& m : g_guildMissions)
+                handler->PSendSysMessage("  #{} {} - {} left - {} bots (guild {})", m.id, m.dungeonName,
+                    DsimMon::FormatDuration(m.endsAt > now ? m.endsAt - now : 0), uint32(m.members.size()), m.guildId);
+        }
+        handler->SendSysMessage("Use .dngsim status <id> for details.");
+        return true;
+    }
+
+    // Machine-readable mission detail for addons, restricted to the caller's own guild:
+    //   GBM|MDETAIL_BEGIN|id
+    //   GBM|MDETAIL|id|dungeon|dungeonId|secondsLeft|totalSeconds|rewarded|members
+    //   GBM|MBOT|id|name|level|classId|role|online|rewarded      (role: 1 tank, 2 healer, 3 dps, 0 unknown)
+    //   GBM|MDETAIL_END|id
+    static bool HandleMissionDetail(ChatHandler* handler, Optional<std::string> idArg)
+    {
+        using namespace PBDSim;
+        Player* owner = handler->GetPlayer();
+        uint64 id = 0;
+        if (!owner || !idArg || !DsimMon::ParseId(*idArg, id))
+        {
+            handler->SendSysMessage("GBM|ERROR|Usage: .dngsim mission detail <mission id>");
+            return true;
+        }
+        for (GuildMission const& m : g_guildMissions)
+        {
+            if (m.id != id || m.guildId != owner->GetGuildId())
+                continue;
+            uint32 const now = uint32(GameTime::GetGameTime().count());
+            handler->PSendSysMessage("GBM|MDETAIL_BEGIN|{}", m.id);
+            handler->PSendSysMessage("GBM|MDETAIL|{}|{}|{}|{}|{}|{}|{}", m.id, m.dungeonName, m.dungeonId,
+                m.endsAt > now ? m.endsAt - now : 0, m.endsAt > m.startedAt ? m.endsAt - m.startedAt : 0,
+                uint32(m.rewarded.size()), uint32(m.members.size()));
+            for (BotLine const& b : MissionBotLines(m))
+                handler->PSendSysMessage("GBM|MBOT|{}|{}|{}|{}|{}|{}|{}", m.id, b.name, uint32(b.level),
+                    uint32(b.classId), uint32(b.role), b.online ? 1u : 0u, b.rewarded ? 1u : 0u);
+            handler->PSendSysMessage("GBM|MDETAIL_END|{}", m.id);
+            return true;
+        }
+        handler->SendSysMessage("GBM|ERROR|Unknown mission.");
         return true;
     }
 
@@ -2137,8 +2528,7 @@ public:
         {
             if (r.id == runId)
             {
-                r.state = RUN_RETURNING;
-                r.stateMs = 0;
+                EndRun(r, "Stopped by a GM");
                 handler->PSendSysMessage("DungeonSim: recalling run #{}.", runId);
                 return true;
             }
