@@ -181,3 +181,8 @@ channels are all tunable.
 ## Credits
 
 Built on AzerothCore and mod-playerbots. Requires a forked mod-dungeon-clear.
+
+## License
+
+Modifications in this fork are released under the GNU Affero General Public License v3.0 (see [LICENSE](LICENSE)).
+The original module by TopHatMan had no published license: see [NOTICE.md](NOTICE.md) for the details.

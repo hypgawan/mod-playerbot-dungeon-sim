@@ -1,0 +1,163 @@
+name: build
+
+# Fast checks that need no core, plus a real compile of this module against the playerbots core,
+# mod-playerbots, mod-individual-progression and the patched mod-dungeon-clear. Only this module's
+# object files are compiled (under Ninja every object is its own target), so mod-playerbots itself
+# is never built. Modeled on mod-dungeon-clear's own workflows.
+
+on:
+  push:
+    branches: [ main, dev, 'feat/**', 'fix/**' ]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CORE_REPO: mod-playerbots/azerothcore-wotlk
+  CORE_REF: Playerbot
+  PLAYERBOTS_REPO: mod-playerbots/mod-playerbots
+  PLAYERBOTS_REF: master
+  IP_REPO: ZhengPeiRu21/mod-individual-progression
+  IP_REF: master
+  # This module needs the PATCHED mod-dungeon-clear (StartAutonomousClear, IsClearActive,
+  # DescribeClear). By default: the fork of the same owner, branch dev.
+  DC_REPO: ${{ github.repository_owner }}/mod-dungeon-clear
+  DC_REF: dev
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_BASEDIR: ${{ github.workspace }}
+  CCACHE_MAXSIZE: "2G"
+  CCACHE_COMPILERCHECK: content
+
+jobs:
+  checks:
+    name: checks (unit tests, config keys, SQL)
+    runs-on: ubuntu-22.04
+    services:
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: root
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Unit tests (pure helpers)
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -I src tools/test_monitor_util.cpp -o /tmp/test_monitor_util
+          /tmp/test_monitor_util
+
+      - name: Config keys lint
+        run: python3 tools/check_config_keys.py
+
+      - name: SQL applies on a fresh database, twice
+        env:
+          MYSQL_CMD: mysql -h127.0.0.1 -P3306 -uroot -proot --protocol=tcp
+        run: bash tools/check_sql_install.sh
+
+  compile:
+    name: compile (clang, this module's objects only)
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout core (${{ env.CORE_REPO }}@${{ env.CORE_REF }})
+        uses: actions/checkout@v5
+        with:
+          repository: ${{ env.CORE_REPO }}
+          ref: ${{ env.CORE_REF }}
+          path: .
+
+      - name: Checkout mod-playerbots
+        uses: actions/checkout@v5
+        with:
+          repository: ${{ env.PLAYERBOTS_REPO }}
+          ref: ${{ env.PLAYERBOTS_REF }}
+          path: modules/mod-playerbots
+
+      - name: Checkout mod-individual-progression
+        uses: actions/checkout@v5
+        with:
+          repository: ${{ env.IP_REPO }}
+          ref: ${{ env.IP_REF }}
+          path: modules/mod-individual-progression
+
+      - name: Checkout patched mod-dungeon-clear (${{ env.DC_REPO }}@${{ env.DC_REF }})
+        uses: actions/checkout@v5
+        with:
+          repository: ${{ env.DC_REPO }}
+          ref: ${{ env.DC_REF }}
+          path: modules/mod-dungeon-clear
+
+      - name: Checkout this module
+        uses: actions/checkout@v5
+        with:
+          path: modules/mod-playerbot-dungeon-sim
+
+      - name: Patch upstream core (missing <utility>)
+        run: |
+          f=src/server/database/Database/MySQLConnection.cpp
+          if grep -q 'std::exchange' "$f" && ! grep -q '^#include <utility>' "$f"; then
+              sed -i '0,/^#include /s//#include <utility>\n&/' "$f"
+              grep -q '^#include <utility>' "$f" || { echo "::error file=$f::could not insert #include <utility>"; exit 1; }
+              echo "::warning file=$f::patched in missing #include <utility> (upstream AC #28020); drop this step once upstream has it"
+          else
+              echo "no patch needed"
+          fi
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get -y install ccache clang cmake ninja-build make build-essential \
+            libmysqlclient-dev libssl-dev libbz2-dev libreadline-dev \
+            libncurses-dev libboost-all-dev google-perftools
+
+      - name: ccache
+        uses: actions/cache@v5
+        with:
+          path: ${{ github.workspace }}/.ccache
+          key: dsim-ccache:${{ env.CORE_REF }}:${{ github.ref_name }}:${{ github.run_id }}
+          restore-keys: |
+            dsim-ccache:${{ env.CORE_REF }}:${{ github.ref_name }}:
+            dsim-ccache:${{ env.CORE_REF }}:
+            dsim-ccache:
+
+      - name: Configure (Ninja)
+        env:
+          CC: clang
+          CXX: clang++
+        run: |
+          cmake -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DSCRIPTS=none \
+            -DMODULES=static \
+            -DTOOLS_BUILD=none \
+            -DBUILD_TESTING=OFF \
+            -DWITHOUT_GIT=1 \
+            -DNOPCH=1
+
+      # The module sources are GLOBbed, so any file added to src/ is picked up with no edit here.
+      # The patched mod-dungeon-clear objects that this module's patches added are built too, to
+      # prove they compile in this context.
+      - name: Build this module's objects
+        run: |
+          set -euo pipefail
+          ccache --zero-stats
+          mapfile -t OBJS < <(ninja -C build -t targets all | cut -d: -f1 \
+            | grep -E 'mod-playerbot-dungeon-sim/.*\.o$|mod-dungeon-clear/src/(DungeonClearAutoStart|DungeonClearMonitor)\.cpp\.o$' | sort -u)
+          echo "matched ${#OBJS[@]} object targets"
+          printf '  %s\n' "${OBJS[@]}"
+          if [ "${#OBJS[@]}" -eq 0 ]; then
+            echo "::error::no object targets matched: the module was not picked up by CMake, or the object path layout changed (check 'ninja -t targets all')"
+            exit 1
+          fi
+          ninja -C build -j"$(nproc)" "${OBJS[@]}"
+          echo "::group::ccache stats"
+          ccache --show-stats
+          echo "::endgroup::"

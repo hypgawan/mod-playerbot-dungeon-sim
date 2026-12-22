@@ -1,0 +1,19 @@
+# Normalize line endings to LF (AzerothCore convention). SQL matters most: files that use
+# DELIMITER break when Git on Windows converts them to CRLF.
+* text=auto eol=lf
+
+*.cpp  text eol=lf
+*.h    text eol=lf
+*.md   text eol=lf
+*.dist text eol=lf
+*.sql  text eol=lf
+*.lua  text eol=lf
+*.toc  text eol=lf
+*.py   text eol=lf
+*.sh   text eol=lf
+*.yml  text eol=lf
+CMakeLists.txt text eol=lf
+
+# Binary assets of the addon
+*.tga binary
+*.zip binary
