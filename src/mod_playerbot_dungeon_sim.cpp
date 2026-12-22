@@ -1110,7 +1110,10 @@ namespace PBDSim
                 if (AwardGuildMissionMember(mission, bot))
                 {
                     mission.rewarded.insert(guid);
-                    SaveGuildMissionMember(mission.id, guid, 0, true);
+                    // Keep the member's role: this save is a full-row REPLACE, so passing 0 here
+                    // used to erase the role the dispatcher stored when the mission started.
+                    auto const role = mission.roles.find(guid);
+                    SaveGuildMissionMember(mission.id, guid, role != mission.roles.end() ? role->second : 0, true);
                     BotActivity::Release(guid);
                 }
             }
@@ -2230,7 +2233,19 @@ public:
             }
         }
         if (!Enable)
+        {
+            // Disabled at runtime (for example `.reload config`). Runs already in flight must
+            // still be wound down: returning here for good would leave their bots frozen inside
+            // the dungeon with nothing driving them and their reservations held.
+            if (!g_runs.empty())
+            {
+                for (Run& run : g_runs)
+                    if (run.state != RUN_RETURNING)
+                        EndRun(run, "Module disabled");
+                Tick(diff);
+            }
             return;
+        }
 
         if (_startupMs < StartupDelaySeconds * IN_MILLISECONDS)
         {
