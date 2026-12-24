@@ -292,9 +292,12 @@ namespace PBDSim
         uint32 const now = uint32(GameTime::GetGameTime().count());
         for (ObjectGuid const& g : run.members)
         {
+            // FindPlayer returns null for a bot that is mid-teleport (not in world), for example right
+            // after it was sent to its staging city. Those bots must still be recorded, so only a
+            // player that is found AND is human is skipped (the sweep also re-checks this).
             Player* p = ObjectAccessor::FindPlayer(g);
-            if (!p || IsHumanPlayer(p))
-                continue;   // only bots are tracked: this safety net never moves a real player
+            if (!DsimSafety::ShouldJournal(p != nullptr, p && IsHumanPlayer(p)))
+                continue;
             g_journal[g.GetCounter()] = JournalEntry{ uint32(run.id), uint32(run.mapId), now };
             CharacterDatabase.Execute(
                 "REPLACE INTO playerbot_dungeon_sim_active_bot (guid, run_id, map_id, started_at) "
@@ -2145,6 +2148,15 @@ namespace PBDSim
             bool const inDungeon = map && map->IsDungeon();
             Group* group = reachable ? bot->GetGroup() : nullptr;
             bool const inHumanGroup = group && GroupHasHuman(group);
+
+            // A real player (or self-bot) never belongs in the journal: drop the row and do not touch them.
+            if (reachable && IsHumanPlayer(bot))
+            {
+                ++report.forgotten;
+                if (!dryRun)
+                    JournalForget(low);
+                continue;
+            }
 
             RecoveryAction const action =
                 DsimSafety::DecideRecovery(IsInActiveRun(guid), reachable, inDungeon, inHumanGroup);

@@ -30,6 +30,14 @@ namespace DsimSafety
         return inDungeonMap ? RecoveryAction::Evacuate : RecoveryAction::Forget;
     }
 
+    // Whether a run member is written to the journal when the run forms. A bot that cannot be found
+    // at that moment (mid-teleport, not in world) is recorded anyway; only a player that is found
+    // and is human is left out.
+    inline bool ShouldJournal(bool found, bool isHuman)
+    {
+        return !found || !isHuman;
+    }
+
     inline char const* ActionName(RecoveryAction action)
     {
         switch (action)

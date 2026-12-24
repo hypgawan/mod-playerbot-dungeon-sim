@@ -40,6 +40,10 @@ int main()
     CHECK(!JournalEntryExpired(1000, 1000 + 999 * 86400, 0));   // 0 = never expires
     CHECK(!JournalEntryExpired(5000, 1000, 7));                 // clock went backwards: keep the row
 
+    CHECK(ShouldJournal(true, false));    // bot found in world
+    CHECK(ShouldJournal(false, false));   // bot mid-teleport: still recorded
+    CHECK(!ShouldJournal(true, true));    // real player: never recorded
+
     std::printf(fails ? "%d FAILED\n" : "ALL PASSED\n", fails);
     return fails ? 1 : 0;
 }
