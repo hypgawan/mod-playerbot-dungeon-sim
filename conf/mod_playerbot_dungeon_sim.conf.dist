@@ -278,6 +278,17 @@ PlayerbotDungeonSim.GuildMissions.MaxSeconds = 300
 PlayerbotDungeonSim.GuildMissions.ItemsPerBot = 2
 
 #
+#    PlayerbotDungeonSim.GuildMissions.ExpireDays
+#        A finished mission pays its bots when they are online. A bot that never comes back
+#        (deleted character, retired bot) would keep the mission open for ever, so after this
+#        many days the mission is closed without paying the missing bots. 0 = never.
+#
+#        Default: 7
+#
+
+PlayerbotDungeonSim.GuildMissions.ExpireDays = 7
+
+#
 #    PlayerbotDungeonSim.AnnounceGeneralChat
 #        Also post the LFG/LFM line in the bot's CURRENT zone General channel
 #        (city General while forming up, or the dungeon's zone General). Makes the
@@ -402,3 +413,14 @@ PlayerbotDungeonSim.Safety.Recovery.IntervalSeconds = 30
 #
 
 PlayerbotDungeonSim.Safety.Recovery.MaxAgeDays = 7
+
+#
+#    PlayerbotDungeonSim.Safety.StallMinutes
+#        A clear in which no boss died for this many minutes is stopped and its bots are recalled
+#        (stuck on a door, pathing loop, party idle). Ignored when higher than MaxRunMinutes.
+#        0 = off.
+#
+#        Default: 20
+#
+
+PlayerbotDungeonSim.Safety.StallMinutes = 20

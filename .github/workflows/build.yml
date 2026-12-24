@@ -54,6 +54,8 @@ jobs:
           /tmp/test_monitor_util
           g++ -std=c++17 -Wall -Wextra -Werror -I src tools/test_safety.cpp -o /tmp/test_safety
           /tmp/test_safety
+          g++ -std=c++17 -Wall -Wextra -Werror -I src tools/test_robust.cpp -o /tmp/test_robust
+          /tmp/test_robust
 
       - name: Config keys lint
         run: python3 tools/check_config_keys.py

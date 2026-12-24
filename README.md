@@ -197,6 +197,19 @@ Limits: recovery moves bots out, it does not resume the clear. A bot that was de
 bringing it back is left to playerbots' own behaviour. The settings are under *Shutdown and crash safety* in the
 configuration file.
 
+### Broken runs and bad settings
+
+- **Members lost**: if playerbots logs bots out under a run and fewer than `MinGroupSize` remain online, the run is
+  ended and the party is recalled.
+- **Stalled clear**: a clear in which no boss died for `Safety.StallMinutes` (default 20) is stopped.
+- **Circuit breaker**: after three failed starts in a row (for example the patched mod-dungeon-clear is missing, or
+  `DungeonClear.AllowAutonomousBotRuns = 0`) the module stops forming runs for 5 minutes, then 10, 20, 40 and at most
+  60, and logs one warning that names the likely cause. The first successful start resets it. `.dngsim status` shows
+  while it is paused; `.dngsim start` still works.
+- **Expired guild missions**: a mission whose bots never come back online is closed after
+  `GuildMissions.ExpireDays` (default 7) without paying them.
+- **Bounds**: numeric settings outside a usable range are corrected at load, with a warning in the log.
+
 ## Configuration
 
 See `conf/mod_playerbot_dungeon_sim.conf.dist` — run cadence, group rules, award

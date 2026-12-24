@@ -61,6 +61,7 @@
 
 // Public API of the patched mod-dungeon-clear (StartAutonomousClear, IsClearActive, DescribeClear).
 #include "DungeonClearControl.h"
+#include "DsimRobust.h"
 
 #include <algorithm>
 #include <cmath>
@@ -137,6 +138,8 @@ namespace PBDSim
     static bool     RecoveryEnable = true;          // move orphaned bots out of dungeons
     static uint32   RecoveryIntervalSeconds = 30;
     static uint32   RecoveryMaxAgeDays = 7;         // forget never-returning bots after this long (0 = never)
+    static uint32   StallMinutes = 20;              // end a clear in which no boss died for this long (0 = off)
+    static uint32   MissionExpireDays = 7;          // drop a finished guild mission nobody could collect (0 = never)
     static bool     RequireRealAttunement = false; // gate raids on the actual attune quest
 
     // ---- social / LFG ----
@@ -196,6 +199,7 @@ namespace PBDSim
         // ---- monitoring (read by `.dngsim status <id>`; never changes behaviour) ----
         DsimMon::Timeline timeline;   // notable events, oldest dropped
         uint32 sampleMs = 0;          // time since the last dungeon-clear sample
+        uint64 progressMs = 0;        // time since the clear started or the last boss died
         bool clearActive = true;      // last IsClearActive answer (refreshed with each sample)
         std::string lastClearCategory;
         uint32 bossesKilled = 0;      // last sampled boss progress
@@ -298,6 +302,20 @@ namespace PBDSim
         }
     }
     static uint64 g_nextRunId = 1;
+
+    // Pauses formation of new runs after repeated start failures (patched mod-dungeon-clear missing,
+    // DungeonClear.AllowAutonomousBotRuns = 0, instance limits): 3 failures in a row -> wait 5 min,
+    // then 10, 20, 40, up to 60. The first successful clear start resets it.
+    static DsimRobust::CircuitBreaker g_formBreaker(3, 5u * 60u * 1000u, 60u * 60u * 1000u);
+
+    static void NoteStartFailure(char const* why)
+    {
+        if (g_formBreaker.OnFailure())
+            LOG_WARN("module",
+                "[DungeonSim] {} Pausing new runs for {} s. Check that mod-dungeon-clear is the patched fork and "
+                "DungeonClear.AllowAutonomousBotRuns = 1, then wait or use `.dngsim start`.",
+                why, g_formBreaker.PauseLeftMs() / 1000);
+    }
     static std::unordered_set<uint32> g_prefixedBotAccounts;
 
     struct GuildMission
@@ -1181,6 +1199,24 @@ namespace PBDSim
                     BotActivity::Release(guid);
                 }
             }
+            // Bots that never came back online (deleted characters, accounts gone) would keep the
+            // mission and their reservation forever. After MissionExpireDays, release them unpaid.
+            if (mission.rewarded.size() < mission.members.size() &&
+                DsimRobust::MissionExpired(mission.endsAt, now, MissionExpireDays))
+            {
+                uint32 dropped = 0;
+                for (uint32 guid : mission.members)
+                {
+                    if (!mission.rewarded.insert(guid).second)
+                        continue;
+                    auto const role = mission.roles.find(guid);
+                    SaveGuildMissionMember(mission.id, guid, role != mission.roles.end() ? role->second : 0, true);
+                    BotActivity::Release(guid);
+                    ++dropped;
+                }
+                LOG_WARN("module", "[DungeonSim] Guild mission #{} expired after {} days; {} bot(s) never collected.",
+                    mission.id, MissionExpireDays, dropped);
+            }
             if (mission.rewarded.size() == mission.members.size())
                 SaveGuildMission(mission, 1);
         }
@@ -1817,7 +1853,10 @@ namespace PBDSim
                     Note(run, "Instance already had " + BossProgress(snap.bossesKilled, snap.bossesTotal) + " bosses killed");
             }
             else if (snap.bossesKilled > run.bossesKilled)   // the instance mask only grows
+            {
                 Note(run, "Boss killed (" + BossProgress(snap.bossesKilled, snap.bossesTotal) + ")");
+                run.progressMs = 0;
+            }
             run.bossesKilled = std::max(run.bossesKilled, snap.bossesKilled);
             run.bossesTotal = snap.bossesTotal;
         }
@@ -2254,6 +2293,7 @@ namespace PBDSim
                 if (DungeonClearControl::StartAutonomousClear(leader))
                 {
                     run.clearStarted = true;
+                    g_formBreaker.OnSuccess();
                     run.state = RUN_CLEARING;
                     run.stateMs = 0;
                     Note(run, "Clear started (" + std::to_string(insideAlive) + " inside)");
@@ -2265,6 +2305,7 @@ namespace PBDSim
                     LOG_WARN("module", "[DungeonSim] Run #{} {}: could not start clear (no elected tank?). Recalling.",
                         run.id, run.name);
                     EndRun(run, "Clear could not start (no elected tank)");
+                    NoteStartFailure("The clear could not start.");
                 }
             }
             else if (timedOut)
@@ -2272,6 +2313,7 @@ namespace PBDSim
                 LOG_WARN("module", "[DungeonSim] Run #{} {}: only {} bot(s) made it inside; recalling.",
                     run.id, run.name, insideAlive);
                 EndRun(run, "Only " + std::to_string(insideAlive) + " bot(s) made it inside");
+                NoteStartFailure("Runs keep failing to get the party inside.");
             }
             break;
         }
@@ -2284,8 +2326,38 @@ namespace PBDSim
                 SampleClear(run, leader);
                 run.clearActive = ClearStillActive(run);   // polled with the sample, not every tick
             }
+            run.progressMs += diff;
             bool const active = run.clearActive;
             bool const timedOut = run.stateMs > MaxRunMinutes * MINUTE * IN_MILLISECONDS;
+
+            // Broken-run checks (only while the clear is otherwise healthy). Both end the run through
+            // the normal path, so bots are recalled and the run is archived with the reason.
+            if (active && !timedOut)
+            {
+                uint32 online = 0;
+                for (ObjectGuid const& g : run.members)
+                {
+                    Player* m = ObjectAccessor::FindPlayer(g);
+                    if (m && m->IsInWorld())
+                        ++online;
+                }
+                if (DsimRobust::MembersLost(online, MinGroupSize))
+                {
+                    LOG_WARN("module", "[DungeonSim] Run #{} {}: only {} member(s) left online; ending it.",
+                        run.id, run.name, online);
+                    if (run.clearStarted)
+                        AwardRun(run);
+                    EndRun(run, "Members lost (" + std::to_string(online) + " online)");
+                    break;
+                }
+                if (DsimRobust::ClearStalled(run.progressMs, StallMinutes))
+                {
+                    LOG_WARN("module", "[DungeonSim] Run #{} {}: no boss died for {} min; ending it.",
+                        run.id, run.name, StallMinutes);
+                    EndRun(run, "Stalled (no boss killed for " + std::to_string(StallMinutes) + " min)");
+                    break;
+                }
+            }
             if (!active || timedOut)
             {
                 // The clear actually ran (live combat happened); guarantee the
@@ -2363,6 +2435,47 @@ namespace PBDSim
             g_prefixedBotAccounts.size(), prefix);
     }
 
+    // Keeps every numeric option inside a range the module can work with, and says so in the log
+    // instead of silently misbehaving (a TickSeconds of 0 would retry formation on every world tick).
+    template <typename T>
+    static void Bound(char const* key, T& value, T lo, T hi)
+    {
+        auto const r = DsimRobust::ClampToRange<T>(value, lo, hi);
+        if (!r.changed)
+            return;
+        LOG_WARN("module", "[DungeonSim] PlayerbotDungeonSim.{} = {} is outside {}..{}; using {}.",
+            key, value, lo, hi, r.value);
+        value = r.value;
+    }
+
+    static void ValidateConfig()
+    {
+        Bound("TickSeconds", TickSeconds, 5u, 3600u);
+        Bound("MaxConcurrentRuns", MaxConcurrentRuns, 1u, 20u);
+        Bound("MinBotLevel", MinBotLevel, 1u, 80u);
+        Bound("LevelBandWidth", LevelBandWidth, 0u, 80u);
+        Bound("MinGroupSize", MinGroupSize, 2u, 40u);
+        Bound("EntranceSpread", EntranceSpread, 0.0f, 30.0f);
+        Bound("EnterTimeoutSeconds", EnterTimeoutSeconds, 10u, 600u);
+        Bound("MaxRunMinutes", MaxRunMinutes, 5u, 240u);
+        Bound("StartupDelaySeconds", StartupDelaySeconds, 0u, 3600u);
+        Bound("StageSeconds", StageSeconds, 0u, 600u);
+        Bound("SimDurationMinutes", SimDurationMinutes, 1u, 600u);
+        Bound("ClearsToAdvanceTier", ClearsToAdvanceTier, 1u, 1000u);
+        Bound("AwardItemsPerRun", AwardItemsPerRun, 0u, 10u);
+        Bound("GuildMissions.ItemsPerBot", GuildMissionItemsPerBot, 0u, 10u);
+        Bound("PersonalLoot.ItemsPerKill", PersonalLootItemsPerKill, 0u, 10u);
+        Bound("PersonalLoot.Range", PersonalLootRange, 10.0f, 500.0f);
+        Bound("Safety.ShutdownRecallSeconds", ShutdownRecallSeconds, 0u, 3600u);
+        Bound("Safety.StallMinutes", StallMinutes, 0u, 240u);
+        Bound("GuildMissions.ExpireDays", MissionExpireDays, 0u, 365u);
+        // A stall limit longer than the run cap could never fire.
+        if (StallMinutes > MaxRunMinutes)
+            StallMinutes = MaxRunMinutes;
+        if (GuildMissionMaxSeconds < GuildMissionMinSeconds)
+            GuildMissionMaxSeconds = GuildMissionMinSeconds;
+    }
+
     static void LoadConfig()
     {
         Enable = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.Enable", true);
@@ -2414,6 +2527,8 @@ namespace PBDSim
         RecoveryEnable = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.Safety.Recovery.Enable", true);
         RecoveryIntervalSeconds = std::max<uint32>(5, sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Safety.Recovery.IntervalSeconds", 30));
         RecoveryMaxAgeDays = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Safety.Recovery.MaxAgeDays", 7);
+        StallMinutes = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Safety.StallMinutes", 20);
+        MissionExpireDays = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.GuildMissions.ExpireDays", 7);
         g_gateLoaded = false;        // re-read the gate table on the next pick (`.reload config`)
         g_templatesLoaded = false;   // ... and the template table
         if (ProgressionPolicy != 0 && !PbDsimIp::IsCompiledIn())
@@ -2425,13 +2540,7 @@ namespace PBDSim
         StageInCity = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.StageInCity", true);
         StageSeconds = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.StageSeconds", 40);
 
-        if (ClearsToAdvanceTier < 1)
-            ClearsToAdvanceTier = 1;
-
-        if (MinGroupSize < 2)
-            MinGroupSize = 2;
-        if (MaxConcurrentRuns < 1)
-            MaxConcurrentRuns = 1;
+        ValidateConfig();
     }
 }
 
@@ -2507,11 +2616,14 @@ public:
         // Drive in-flight runs every tick for responsive entry/teardown.
         Tick(diff);
 
-        // Throttle new-run formation.
+        // Throttle new-run formation (and hold it while the circuit breaker is open).
+        g_formBreaker.Update(diff);
         _formMs += diff;
         if (_formMs >= TickSeconds * IN_MILLISECONDS)
         {
             _formMs = 0;
+            if (g_formBreaker.IsOpen())
+                return;
             uint32 guard = 0;
             while (g_runs.size() < MaxConcurrentRuns && guard++ < MaxConcurrentRuns)
             {
@@ -2710,6 +2822,9 @@ public:
 
         if (g_runs.empty())
             handler->SendSysMessage("DungeonSim: no active runs.");
+        if (g_formBreaker.IsOpen())
+            handler->PSendSysMessage("New runs are paused for {} s after repeated start failures "
+                "(see the worldserver log).", g_formBreaker.PauseLeftMs() / 1000);
         for (Run const& r : g_runs)
             handler->PSendSysMessage("#{} {} - {} - {} bots - {} in state.",
                 r.id, r.name, StateLabel(r.state), uint32(r.members.size()), r.stateMs / IN_MILLISECONDS);
