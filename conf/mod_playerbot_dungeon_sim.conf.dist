@@ -415,6 +415,28 @@ PlayerbotDungeonSim.Safety.Recovery.IntervalSeconds = 30
 PlayerbotDungeonSim.Safety.Recovery.MaxAgeDays = 7
 
 #
+#    PlayerbotDungeonSim.Safety.Recovery.StrayBotsOnStartup
+#        After a start, send bots that stand alone in a dungeon (no human in their group, no run of
+#        this module, not recorded in the journal) to their homebind. They were saved inside a dungeon
+#        by an earlier session and nothing drives them any more. Needs Safety.Recovery.Enable.
+#        0 = never touch them (`.dngsim cleanup strays` still works).
+#
+#        Default: 1
+#
+
+PlayerbotDungeonSim.Safety.Recovery.StrayBotsOnStartup = 1
+
+#
+#    PlayerbotDungeonSim.Safety.Recovery.StrayWindowMinutes
+#        How long after the start the sweep keeps looking, every Recovery.IntervalSeconds, because
+#        bots log in over several minutes.
+#
+#        Default: 10
+#
+
+PlayerbotDungeonSim.Safety.Recovery.StrayWindowMinutes = 10
+
+#
 #    PlayerbotDungeonSim.Safety.StallMinutes
 #        A clear in which no boss died for this many minutes is stopped and its bots are recalled
 #        (stuck on a door, pathing loop, party idle). Ignored when higher than MaxRunMinutes.

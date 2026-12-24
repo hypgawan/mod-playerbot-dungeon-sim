@@ -138,6 +138,8 @@ namespace PBDSim
     static bool     RecoveryEnable = true;          // move orphaned bots out of dungeons
     static uint32   RecoveryIntervalSeconds = 30;
     static uint32   RecoveryMaxAgeDays = 7;         // forget never-returning bots after this long (0 = never)
+    static bool     StrayBotsOnStartup = true;      // after a start, send bots found alone in dungeons home
+    static uint32   StrayWindowMinutes = 10;        // ... during this long after the start
     static uint32   StallMinutes = 20;              // end a clear in which no boss died for this long (0 = off)
     static uint32   MissionExpireDays = 7;          // drop a finished guild mission nobody could collect (0 = never)
     static bool     RequireRealAttunement = false; // gate raids on the actual attune quest
@@ -199,6 +201,9 @@ namespace PBDSim
         // ---- monitoring (read by `.dngsim status <id>`; never changes behaviour) ----
         DsimMon::Timeline timeline;   // notable events, oldest dropped
         uint32 sampleMs = 0;          // time since the last dungeon-clear sample
+        uint32 leaderGoneMs = 0;      // how long the leader has been missing from the world
+        uint32 leaderLastMap = 0;     // where the leader was last seen in the world
+        bool leaderLastDead = false;
         uint64 progressMs = 0;        // time since the clear started or the last boss died
         bool clearActive = true;      // last IsClearActive answer (refreshed with each sample)
         std::string lastClearCategory;
@@ -2192,23 +2197,47 @@ namespace PBDSim
         return report;
     }
 
-    // Bots inside a dungeon with no human in their group that this module did not put there.
-    // They are only counted (`.dngsim cleanup` mentions them), never moved: another module may be
-    // running them on purpose.
-    static uint32 CountUntrackedBotsInDungeons()
+    // Bots inside a dungeon with no human in their group that no run of this module is driving
+    // and that are not in the journal. After a restart, playerbots puts a bot that was saved in a
+    // dungeon back at its entrance and nothing drives it any more, so it stands there for good.
+    static void CollectStrays(std::vector<Player*>& out)
     {
-        uint32 count = 0;
-        ForEachOnlinePlayer([&count](Player* p)
+        ForEachOnlinePlayer([&out](Player* p)
         {
-            if (!p->IsInWorld() || IsHumanPlayer(p) || !p->GetMap() || !p->GetMap()->IsDungeon())
+            if (!p->IsInWorld() || p->IsBeingTeleported() || IsHumanPlayer(p) || !p->GetMap() || !p->GetMap()->IsDungeon())
                 return;
             if (g_journal.count(p->GetGUID().GetCounter()) || IsInActiveRun(p->GetGUID()))
                 return;
             Group* group = p->GetGroup();
             if (!group || !GroupHasHuman(group))
-                ++count;
+                out.push_back(p);
         });
-        return count;
+    }
+
+    static uint32 CountUntrackedBotsInDungeons()
+    {
+        std::vector<Player*> strays;
+        CollectStrays(strays);
+        return uint32(strays.size());
+    }
+
+    // Sends every stray bot to its homebind. `lines` (optional) receives one description per bot.
+    static uint32 SweepStrays(bool dryRun, std::vector<std::string>* lines)
+    {
+        std::vector<Player*> strays;
+        CollectStrays(strays);   // collected first: moving a bot while iterating the player map is not safe
+        for (Player* bot : strays)
+        {
+            if (lines)
+                lines->push_back(std::string(dryRun ? "[stray, would send home] " : "[stray, sent home] ")
+                    + FormatBotLine(MakeBotLine(bot->GetGUID(), 0)));
+            if (!dryRun)
+            {
+                DisbandBotOnlyGroup(bot);
+                SendHome(bot);
+            }
+        }
+        return uint32(strays.size());
     }
 
     // Winds every run down ahead of a scheduled shutdown; the normal return path then sends the
@@ -2220,15 +2249,45 @@ namespace PBDSim
                 EndRun(run, "Server shutting down");
     }
 
+    static constexpr uint32 LeaderGraceMs = 10000;
+
+    // Says what became of the leader, so a run that ends on it can be explained afterwards.
+    static std::string DescribeMissingLeader(Run const& run)
+    {
+        std::string text = "Leader missing for " + std::to_string(LeaderGraceMs / 1000) + " s: ";
+        Player* connected = ObjectAccessor::FindConnectedPlayer(run.leaderGuid);
+        if (!connected)
+            text += "offline (logged out)";
+        else
+            text += "connected but not in world (map " + std::to_string(connected->GetMapId())
+                + (connected->IsBeingTeleported() ? ", teleporting" : "") + ")";
+        text += "; last seen in world on map " + std::to_string(run.leaderLastMap)
+            + (run.leaderLastDead ? ", dead" : ", alive");
+        return text;
+    }
+
     static void AdvanceRun(Run& run, uint32 diff)
     {
         run.stateMs += diff;
         run.totalMs += diff;
 
         Player* leader = ObjectAccessor::FindPlayer(run.leaderGuid);
-        if (!leader || !leader->IsInWorld())
+        if (leader && leader->IsInWorld())
         {
-            // Leader vanished (logout). Recall whoever is left and tear down.
+            run.leaderGoneMs = 0;
+            run.leaderLastMap = leader->GetMapId();
+            run.leaderLastDead = leader->isDead();
+        }
+        else if (run.state != RUN_RETURNING)
+        {
+            // A map change or a short teleport takes the leader out of the world for a moment, so
+            // give it a few seconds before treating it as gone. Then recall whoever is left.
+            run.leaderGoneMs += diff;
+            if (run.leaderGoneMs < LeaderGraceMs)
+                return;
+            std::string const why = DescribeMissingLeader(run);
+            LOG_WARN("module", "[DungeonSim] Run #{} {}: {}", run.id, run.name, why);
+            Note(run, why);
             EndRun(run, "Leader left the world");
         }
 
@@ -2480,6 +2539,7 @@ namespace PBDSim
         Bound("PersonalLoot.Range", PersonalLootRange, 10.0f, 500.0f);
         Bound("Safety.ShutdownRecallSeconds", ShutdownRecallSeconds, 0u, 3600u);
         Bound("Safety.StallMinutes", StallMinutes, 0u, 240u);
+        Bound("Safety.Recovery.StrayWindowMinutes", StrayWindowMinutes, 1u, 120u);
         Bound("GuildMissions.ExpireDays", MissionExpireDays, 0u, 365u);
         // A stall limit longer than the run cap could never fire.
         if (StallMinutes > MaxRunMinutes)
@@ -2539,6 +2599,8 @@ namespace PBDSim
         RecoveryEnable = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.Safety.Recovery.Enable", true);
         RecoveryIntervalSeconds = std::max<uint32>(5, sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Safety.Recovery.IntervalSeconds", 30));
         RecoveryMaxAgeDays = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Safety.Recovery.MaxAgeDays", 7);
+        StrayBotsOnStartup = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.Safety.Recovery.StrayBotsOnStartup", true);
+        StrayWindowMinutes = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Safety.Recovery.StrayWindowMinutes", 10);
         StallMinutes = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Safety.StallMinutes", 20);
         MissionExpireDays = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.GuildMissions.ExpireDays", 7);
         g_gateLoaded = false;        // re-read the gate table on the next pick (`.reload config`)
@@ -2587,6 +2649,9 @@ public:
         }
         // Recovery runs even when the module is disabled: bots left in a dungeon by an earlier
         // session must still be brought out.
+        uint64 const strayWindowMs = uint64(StrayWindowMinutes) * 60u * 1000u;
+        if (_sinceStartMs < strayWindowMs)
+            _sinceStartMs += diff;
         if (RecoveryEnable)
         {
             _recoveryMs += diff;
@@ -2597,6 +2662,11 @@ public:
                 if (report.evacuated)
                     LOG_WARN("module", "[DungeonSim] Recovery: sent {} bot(s) home from dungeons no run was driving.",
                         report.evacuated);
+                // Right after a start no run of ours exists yet, so a bot alone in a dungeon cannot
+                // belong to one. Bots log in over several minutes, hence a window and not one pass.
+                if (StrayBotsOnStartup && _sinceStartMs < strayWindowMs)
+                    if (uint32 const n = SweepStrays(false, nullptr))
+                        LOG_WARN("module", "[DungeonSim] Startup recovery: sent {} stray bot(s) home from dungeons.", n);
             }
         }
 
@@ -2650,6 +2720,7 @@ private:
     uint32 _formMs = 0;
     uint32 _missionMs = 0;
     uint32 _recoveryMs = 0;
+    uint64 _sinceStartMs = 0;
 };
 
 // ================================================================== commands
@@ -2864,13 +2935,24 @@ public:
     }
 
     // .dngsim cleanup [dry]   run the recovery sweep now and report; `dry` changes nothing.
-    static bool HandleCleanup(ChatHandler* handler, Optional<std::string> mode)
+    static bool HandleCleanup(ChatHandler* handler, Optional<std::string> mode, Optional<std::string> mode2)
     {
         using namespace PBDSim;
-        bool const dryRun = mode && *mode == "dry";
-        if (mode && !dryRun)
+        bool const strays = mode && *mode == "strays";
+        bool const dryRun = strays ? (mode2 && *mode2 == "dry") : (mode && *mode == "dry");
+        bool const valid = !mode || (strays ? (!mode2 || *mode2 == "dry") : (*mode == "dry" && !mode2));
+        if (!valid)
         {
-            handler->SendSysMessage("Usage: .dngsim cleanup [dry]");
+            handler->SendSysMessage("Usage: .dngsim cleanup [dry] | .dngsim cleanup strays [dry]");
+            return true;
+        }
+        if (strays)
+        {
+            std::vector<std::string> lines;
+            uint32 const n = SweepStrays(dryRun, &lines);
+            for (std::string const& line : lines)
+                handler->PSendSysMessage("{}", line);
+            handler->PSendSysMessage("{} stray bot(s) {}.", n, dryRun ? "found (nothing changed)" : "sent home");
             return true;
         }
         RecoveryReport const report = RecoverOrphans(dryRun);
@@ -2885,8 +2967,8 @@ public:
                 "{} offline or teleporting (retried later).",
                 report.tracked, report.active, report.evacuated, report.forgotten, report.retry);
         if (uint32 const untracked = CountUntrackedBotsInDungeons())
-            handler->PSendSysMessage("Note: {} other bot(s) are inside dungeons without a human in their group. "
-                "This module did not put them there, so they are left alone.", untracked);
+            handler->PSendSysMessage("Note: {} other bot(s) are inside dungeons without a human in their group and "
+                "outside any run. `.dngsim cleanup strays dry` lists them.", untracked);
         return true;
     }
 

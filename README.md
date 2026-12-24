@@ -109,6 +109,7 @@ git clone https://github.com/hypgawan/mod-dungeon-clear   # upstream + the patch
 | `.dngsim start` | GM | Force a run to form now |
 | `.dngsim stop <runId>` | GM | Recall a run |
 | `.dngsim cleanup [dry]` | GM | Run the crash-recovery sweep now (`dry` only reports), see [Safety](#safety) |
+| `.dngsim cleanup strays [dry]` | GM | Send bots that stand alone in a dungeon (no run, no human in the group) to their homebind |
 | `.dngsim join [runId]` | Player | Join a forming 5-man |
 | `.dngsim mission roster` | Player | List eligible support bots in your guild |
 | `.dngsim mission send <templateId>` | Player | Dispatch an automatic five-bot party |
@@ -187,6 +188,13 @@ it when the old instance is gone), so without help they would stand there idle f
   at the recorded bots. One that is inside a dungeon with no run driving it leaves its bot-only group and is sent to
   its **homebind**, the place its hearthstone leads to (no cast, no cooldown). Bots that are offline are handled when
   they log in. A recorded bot that never comes back is forgotten after `Safety.Recovery.MaxAgeDays` (default 7).
+- **Stray bots after a start**: for `Safety.Recovery.StrayWindowMinutes` (default 10) after the start, every sweep also
+  sends home the bots that stand in a dungeon with no human in their group, no run of this module and no journal
+  row (for example saved there by a session from before the journal existed). Right after a start no run of ours
+  exists, so such a bot cannot belong to one. Turn it off with `Safety.Recovery.StrayBotsOnStartup = 0`;
+  `.dngsim cleanup strays [dry]` does the same at any time, on demand.
+- **Leader out of the world**: a run ends when its leader has been missing for 10 seconds. The run's timeline says
+  whether the leader was offline or on another map, and whether it was dead when last seen.
 - **Players are never touched.** The sweep only looks at bots the module recorded. A recorded bot that is now in a
   group with a real player is released without being moved, and so is a group that contains a human.
 - **`.dngsim cleanup [dry]`** runs the sweep immediately and lists what it found; `dry` changes nothing. It also
