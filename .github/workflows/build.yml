@@ -52,6 +52,8 @@ jobs:
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -I src tools/test_monitor_util.cpp -o /tmp/test_monitor_util
           /tmp/test_monitor_util
+          g++ -std=c++17 -Wall -Wextra -Werror -I src tools/test_safety.cpp -o /tmp/test_safety
+          /tmp/test_safety
 
       - name: Config keys lint
         run: python3 tools/check_config_keys.py

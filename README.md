@@ -108,6 +108,7 @@ git clone https://github.com/<you>/mod-dungeon-clear   # upstream + the patch
 | `.dngsim status <id>` | GM | Detail of one run (active or recent) or one guild mission, see [Monitoring](#monitoring) |
 | `.dngsim start` | GM | Force a run to form now |
 | `.dngsim stop <runId>` | GM | Recall a run |
+| `.dngsim cleanup [dry]` | GM | Run the crash-recovery sweep now (`dry` only reports), see [Safety](#safety) |
 | `.dngsim join [runId]` | Player | Join a forming 5-man |
 | `.dngsim mission roster` | Player | List eligible support bots in your guild |
 | `.dngsim mission send <templateId>` | Player | Dispatch an automatic five-bot party |
@@ -171,6 +172,30 @@ GBM|MDETAIL_END|<missionId>
 
 `.dngsim mission status` lines carry two extra trailing fields, `<totalSeconds>|<dungeonId>`, so an addon can draw an
 exact progress bar. Older addons ignore them.
+
+## Safety
+
+Runs live in memory only, so a run never resumes after a restart. What matters is where the bots are left.
+The core logs a bot that was saved inside a dungeon back in at that dungeon's entrance (in a fresh copy of
+it when the old instance is gone), so without help they would stand there idle forever.
+
+- **Scheduled shutdown** (`.server shutdown`, `.server restart`, idle shutdown): once the shutdown is within
+  `Safety.ShutdownRecallSeconds` (default 90) every run is recalled: the bots go back to a city and their groups
+  are dissolved. No new run starts while a shutdown is pending.
+- **Crash, hard stop or a run that died**: every bot the module puts in a real dungeon run is recorded in the
+  database (`playerbot_dungeon_sim_active_bot`). Every `Safety.Recovery.IntervalSeconds` (default 30) a sweep looks
+  at the recorded bots. One that is inside a dungeon with no run driving it leaves its bot-only group and is sent to
+  its **homebind**, the place its hearthstone leads to (no cast, no cooldown). Bots that are offline are handled when
+  they log in. A recorded bot that never comes back is forgotten after `Safety.Recovery.MaxAgeDays` (default 7).
+- **Players are never touched.** The sweep only looks at bots the module recorded. A recorded bot that is now in a
+  group with a real player is released without being moved, and so is a group that contains a human.
+- **`.dngsim cleanup [dry]`** runs the sweep immediately and lists what it found; `dry` changes nothing. It also
+  counts bots that are inside dungeons without a human in their group but that this module did not put there. Those
+  are only reported: another module may be running them on purpose.
+
+Limits: recovery moves bots out, it does not resume the clear. A bot that was dead stays dead after the move;
+bringing it back is left to playerbots' own behaviour. The settings are under *Shutdown and crash safety* in the
+configuration file.
 
 ## Configuration
 

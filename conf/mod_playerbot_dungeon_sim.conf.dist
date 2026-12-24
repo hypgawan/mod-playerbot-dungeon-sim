@@ -354,3 +354,51 @@ PlayerbotDungeonSim.ProgressionFixedState = 0
 #
 
 PlayerbotDungeonSim.ProgressionOfflineState = 0
+
+###################################################################################################
+# SHUTDOWN AND CRASH SAFETY
+###################################################################################################
+
+#
+#    PlayerbotDungeonSim.Safety.ShutdownRecallSeconds
+#        When a scheduled shutdown or restart (`.server shutdown`, `.server restart`, idle shutdown)
+#        is this many seconds away, every running dungeon run is recalled so the bots leave the
+#        dungeon before the server stops. New runs are never started while a shutdown is pending.
+#        0 = do not recall (runs are still not started during a shutdown countdown).
+#
+#        Default: 90
+#
+
+PlayerbotDungeonSim.Safety.ShutdownRecallSeconds = 90
+
+#
+#    PlayerbotDungeonSim.Safety.Recovery.Enable
+#        Crash recovery. The sim records every bot it puts in a dungeon run. A bot that is found
+#        inside a dungeon with no run driving it (after a crash, a hard stop, or a run that died)
+#        is sent to its homebind, the same place its hearthstone leads to, and its leftover bot-only
+#        group is disbanded. Bots of real players are never touched.
+#        0 = off, 1 = on
+#
+#        Default: 1
+#
+
+PlayerbotDungeonSim.Safety.Recovery.Enable = 1
+
+#
+#    PlayerbotDungeonSim.Safety.Recovery.IntervalSeconds
+#        How often the recovery sweep looks for bots to move out. Minimum 5.
+#
+#        Default: 30
+#
+
+PlayerbotDungeonSim.Safety.Recovery.IntervalSeconds = 30
+
+#
+#    PlayerbotDungeonSim.Safety.Recovery.MaxAgeDays
+#        A recorded bot that never comes back online (deleted character, retired bot) is forgotten
+#        after this many days. 0 = never forget.
+#
+#        Default: 7
+#
+
+PlayerbotDungeonSim.Safety.Recovery.MaxAgeDays = 7

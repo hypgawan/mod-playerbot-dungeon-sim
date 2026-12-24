@@ -87,6 +87,7 @@ namespace DungeonClearControl
 #include "IpBridge.h"   // mod-individual-progression access (see header: enum clash)
 #include "CharacterCache.h"
 #include "DsimMonitorUtil.h"
+#include "DsimSafety.h"
 #include "DungeonClearMonitor.h"   // DungeonClearControl::DescribeClear (needs the patched mod-dungeon-clear)
 
 using namespace Acore::ChatCommands;
@@ -140,6 +141,12 @@ namespace PBDSim
     static uint32   ProgressionPolicy = 1;
     static uint32   ProgressionFixedState = 0;      // policy 2
     static uint32   ProgressionOfflineState = 0;    // policy 1, no human online and nothing cached yet
+
+    // ---- shutdown / crash safety ----
+    static uint32   ShutdownRecallSeconds = 90;     // recall runs this long before a scheduled shutdown (0 = off)
+    static bool     RecoveryEnable = true;          // move orphaned bots out of dungeons
+    static uint32   RecoveryIntervalSeconds = 30;
+    static uint32   RecoveryMaxAgeDays = 7;         // forget never-returning bots after this long (0 = never)
     static bool     RequireRealAttunement = false; // gate raids on the actual attune quest
 
     // ---- social / LFG ----
@@ -249,6 +256,55 @@ namespace PBDSim
         Note(run, "Run ending: " + run.outcome);
         run.state = RUN_RETURNING;
         run.stateMs = 0;
+    }
+
+    // Real players and self-bots are human; every other character in a run is a bot.
+    static bool IsHumanPlayer(Player* p)
+    {
+        return p && (!GET_PLAYERBOT_AI(p) || IsSelfBot(p));
+    }
+
+    // Runs `fn` for every player in the world while holding the player-map read lock.
+    template <typename Fn>
+    static void ForEachOnlinePlayer(Fn&& fn)
+    {
+        std::shared_lock<std::shared_mutex> lock(*HashMapHolder<Player>::GetLock());
+        for (auto const& pair : ObjectAccessor::GetPlayers())
+            if (Player* p = pair.second)
+                fn(p);
+    }
+
+    // ---- crash-safety journal (table playerbot_dungeon_sim_active_bot, see README "Safety") ----
+    struct JournalEntry
+    {
+        uint32 runId = 0;
+        uint32 mapId = 0;
+        uint32 startedAt = 0;
+    };
+
+    static std::unordered_map<uint32, JournalEntry> g_journal;   // bot guid (low part) -> entry
+    static bool g_journalLoaded = false;
+
+    static void JournalForget(uint32 guid)
+    {
+        g_journal.erase(guid);
+        CharacterDatabase.Execute("DELETE FROM playerbot_dungeon_sim_active_bot WHERE guid = {}", guid);
+    }
+
+    // Records the bots of a real run. Called when the run forms, before any bot enters a dungeon.
+    static void JournalAdd(Run const& run)
+    {
+        uint32 const now = uint32(GameTime::GetGameTime().count());
+        for (ObjectGuid const& g : run.members)
+        {
+            Player* p = ObjectAccessor::FindPlayer(g);
+            if (!p || IsHumanPlayer(p))
+                continue;   // only bots are tracked: this safety net never moves a real player
+            g_journal[g.GetCounter()] = JournalEntry{ uint32(run.id), uint32(run.mapId), now };
+            CharacterDatabase.Execute(
+                "REPLACE INTO playerbot_dungeon_sim_active_bot (guid, run_id, map_id, started_at) "
+                "VALUES ({}, {}, {}, {})", g.GetCounter(), run.id, run.mapId, now);
+        }
     }
     static uint64 g_nextRunId = 1;
     static std::unordered_set<uint32> g_prefixedBotAccounts;
@@ -370,11 +426,6 @@ namespace PBDSim
     // applies until the first human logs in. IP's own ProgressionLimit is honored.
     static int g_lastHumanState = -1;
 
-    static bool IsHumanPlayer(Player* p)
-    {
-        return p && (!GET_PLAYERBOT_AI(p) || IsSelfBot(p));
-    }
-
     // Returns false when the gate is inactive (policy 0, IP absent or disabled).
     static bool ReferenceProgression(uint8& state)
     {
@@ -389,14 +440,11 @@ namespace PBDSim
         else
         {
             int best = -1;
-            std::shared_lock<std::shared_mutex> lock(*HashMapHolder<Player>::GetLock());
-            for (auto const& pair : ObjectAccessor::GetPlayers())
+            ForEachOnlinePlayer([&best](Player* p)
             {
-                Player* p = pair.second;
-                if (!p || !p->IsInWorld() || !IsHumanPlayer(p))
-                    continue;
-                best = std::max(best, PbDsimIp::GetState(p));
-            }
+                if (p->IsInWorld() && IsHumanPlayer(p))
+                    best = std::max(best, PbDsimIp::GetState(p));
+            });
             if (best >= 0)
                 g_lastHumanState = best;
             value = g_lastHumanState >= 0 ? g_lastHumanState : int(ProgressionOfflineState);
@@ -1614,6 +1662,7 @@ namespace PBDSim
         g_runs.push_back(run);
 
         ReserveRunBots(run);
+        JournalAdd(run);
         AnnounceLfg(leader, run.name, run.guildId != 0, uint32(run.members.size()), 5);
         LOG_INFO("module", "[DungeonSim] Real run #{} {} (map {}) - {} bots{}{}.",
             run.id, run.name, run.mapId, uint32(run.members.size()),
@@ -1656,6 +1705,9 @@ namespace PBDSim
 
     static bool TryFormRun()
     {
+        if (sWorld->IsShuttingDown())
+            return false;   // never start a dungeon run while the server is about to stop
+
         if (StageInCity && !g_citiesLoaded)
             LoadCities();   // DB is available by the time runs start forming
 
@@ -1943,6 +1995,170 @@ namespace PBDSim
         return out;
     }
 
+    // ------------------------------------------------------------------ shutdown and crash safety
+    // Runs live in memory only, so a stop or crash during a run leaves its bots where they stand,
+    // and the core logs a bot saved inside a dungeon back in at that dungeon's entrance (a fresh
+    // copy of it when the old instance is gone). Two mechanisms close the gap (README, "Safety"):
+    //  * a scheduled shutdown recalls the runs first (RecallRunsForShutdown);
+    //  * every bot put in a run is journaled in the database, and a periodic sweep sends any
+    //    journaled bot found inside a dungeon with no run driving it to its homebind (RecoverOrphans).
+
+    static void JournalLoad()
+    {
+        if (g_journalLoaded)
+            return;
+        g_journalLoaded = true;
+        QueryResult rows = CharacterDatabase.Query(
+            "SELECT guid, run_id, map_id, started_at FROM playerbot_dungeon_sim_active_bot");
+        if (!rows)
+            return;
+        uint32 const now = uint32(GameTime::GetGameTime().count());
+        std::vector<uint32> expired;
+        do
+        {
+            Field* f = rows->Fetch();
+            uint32 const guid = f[0].Get<uint32>();
+            JournalEntry entry{ f[1].Get<uint32>(), f[2].Get<uint32>(), f[3].Get<uint32>() };
+            if (DsimSafety::JournalEntryExpired(entry.startedAt, now, RecoveryMaxAgeDays))
+                expired.push_back(guid);
+            else
+                g_journal[guid] = entry;
+        } while (rows->NextRow());
+        for (uint32 const guid : expired)
+            JournalForget(guid);
+        if (!g_journal.empty())
+            LOG_WARN("module", "[DungeonSim] Recovery: {} bot(s) were in a run when the server last stopped; "
+                "they are moved out of any dungeon once they are online.", uint32(g_journal.size()));
+    }
+
+    static bool GroupHasHuman(Group* group)
+    {
+        for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+            if (IsHumanPlayer(ref->GetSource()))
+                return true;
+        return false;
+    }
+
+    static bool IsInActiveRun(ObjectGuid guid)
+    {
+        for (Run const& run : g_runs)
+            if (std::find(run.members.begin(), run.members.end(), guid) != run.members.end())
+                return true;
+        return false;
+    }
+
+    // A group with no human only exists because of a run, so it is dissolved with it.
+    static void DisbandBotOnlyGroup(Player* bot)
+    {
+        if (Group* group = bot->GetGroup())
+            if (!GroupHasHuman(group))
+                group->Disband();
+    }
+
+    // The hearthstone's destination without the cast or the cooldown (the core itself relocates
+    // players this way, see Map.cpp and MovementHandler.cpp).
+    static void SendHome(Player* bot)
+    {
+        bot->TeleportTo(bot->m_homebindMapId, bot->m_homebindX, bot->m_homebindY, bot->m_homebindZ,
+            bot->GetOrientation());
+    }
+
+    struct RecoveryReport
+    {
+        uint32 tracked = 0;
+        uint32 active = 0;
+        uint32 retry = 0;
+        uint32 evacuated = 0;
+        uint32 forgotten = 0;
+        std::vector<std::string> lines;   // one per bot that needed attention (for `.dngsim cleanup`)
+    };
+
+    // One sweep over the journal. An evacuated bot stays journaled until a later sweep sees it
+    // outside every dungeon, which is also how a failed teleport gets retried.
+    static RecoveryReport RecoverOrphans(bool dryRun)
+    {
+        using DsimSafety::RecoveryAction;
+        RecoveryReport report;
+        JournalLoad();
+
+        std::vector<uint32> guids;   // snapshot: the loop erases from g_journal
+        guids.reserve(g_journal.size());
+        for (auto const& entry : g_journal)
+            guids.push_back(entry.first);
+
+        for (uint32 const low : guids)
+        {
+            ++report.tracked;
+            ObjectGuid const guid = ObjectGuid::Create<HighGuid::Player>(low);
+            Player* bot = ObjectAccessor::FindPlayer(guid);
+            bool const reachable = bot && bot->IsInWorld() && !bot->IsBeingTeleported();
+            Map* map = reachable ? bot->GetMap() : nullptr;
+            bool const inDungeon = map && map->IsDungeon();
+            Group* group = reachable ? bot->GetGroup() : nullptr;
+            bool const inHumanGroup = group && GroupHasHuman(group);
+
+            RecoveryAction const action =
+                DsimSafety::DecideRecovery(IsInActiveRun(guid), reachable, inDungeon, inHumanGroup);
+            if (action == RecoveryAction::KeepActive)
+            {
+                ++report.active;
+                continue;
+            }
+            report.lines.push_back(std::string("[") + DsimSafety::ActionName(action) + "] "
+                + FormatBotLine(MakeBotLine(guid, 0)));
+
+            if (action == RecoveryAction::Retry)
+                ++report.retry;
+            else if (action == RecoveryAction::Evacuate)
+            {
+                ++report.evacuated;
+                if (!dryRun)
+                {
+                    DisbandBotOnlyGroup(bot);
+                    SendHome(bot);
+                }
+            }
+            else
+            {
+                ++report.forgotten;
+                if (!dryRun)
+                {
+                    DisbandBotOnlyGroup(bot);   // a leftover bot-only group (for example from staging)
+                    JournalForget(low);
+                }
+            }
+        }
+        return report;
+    }
+
+    // Bots inside a dungeon with no human in their group that this module did not put there.
+    // They are only counted (`.dngsim cleanup` mentions them), never moved: another module may be
+    // running them on purpose.
+    static uint32 CountUntrackedBotsInDungeons()
+    {
+        uint32 count = 0;
+        ForEachOnlinePlayer([&count](Player* p)
+        {
+            if (!p->IsInWorld() || IsHumanPlayer(p) || !p->GetMap() || !p->GetMap()->IsDungeon())
+                return;
+            if (g_journal.count(p->GetGUID().GetCounter()) || IsInActiveRun(p->GetGUID()))
+                return;
+            Group* group = p->GetGroup();
+            if (!group || !GroupHasHuman(group))
+                ++count;
+        });
+        return count;
+    }
+
+    // Winds every run down ahead of a scheduled shutdown; the normal return path then sends the
+    // bots back to a city and dissolves the groups.
+    static void RecallRunsForShutdown()
+    {
+        for (Run& run : g_runs)
+            if (run.state != RUN_RETURNING)
+                EndRun(run, "Server shutting down");
+    }
+
     static void AdvanceRun(Run& run, uint32 diff)
     {
         run.stateMs += diff;
@@ -2183,6 +2399,10 @@ namespace PBDSim
         ProgressionPolicy = std::min<uint32>(2, sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.ProgressionPolicy", 1));
         ProgressionFixedState = std::min<uint32>(18, sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.ProgressionFixedState", 0));
         ProgressionOfflineState = std::min<uint32>(18, sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.ProgressionOfflineState", 0));
+        ShutdownRecallSeconds = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Safety.ShutdownRecallSeconds", 90);
+        RecoveryEnable = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.Safety.Recovery.Enable", true);
+        RecoveryIntervalSeconds = std::max<uint32>(5, sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Safety.Recovery.IntervalSeconds", 30));
+        RecoveryMaxAgeDays = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Safety.Recovery.MaxAgeDays", 7);
         g_gateLoaded = false;   // re-read the gate table on the next pick (`.reload config`)
         if (ProgressionPolicy != 0 && !PbDsimIp::IsCompiledIn())
             LOG_WARN("module", "[DungeonSim] ProgressionPolicy is set but mod-individual-progression is not built in; gate disabled.");
@@ -2232,6 +2452,21 @@ public:
                 TickGuildMissions();
             }
         }
+        // Recovery runs even when the module is disabled: bots left in a dungeon by an earlier
+        // session must still be brought out.
+        if (RecoveryEnable)
+        {
+            _recoveryMs += diff;
+            if (_recoveryMs >= RecoveryIntervalSeconds * IN_MILLISECONDS)
+            {
+                _recoveryMs = 0;
+                RecoveryReport const report = RecoverOrphans(false);
+                if (report.evacuated)
+                    LOG_WARN("module", "[DungeonSim] Recovery: sent {} bot(s) home from dungeons no run was driving.",
+                        report.evacuated);
+            }
+        }
+
         if (!Enable)
         {
             // Disabled at runtime (for example `.reload config`). Runs already in flight must
@@ -2252,6 +2487,10 @@ public:
             _startupMs += diff;
             return;
         }
+
+        if (DsimSafety::ShouldRecallForShutdown(
+                sWorld->IsShuttingDown(), sWorld->GetShutDownTimeLeft(), ShutdownRecallSeconds))
+            RecallRunsForShutdown();
 
         // Drive in-flight runs every tick for responsive entry/teardown.
         Tick(diff);
@@ -2274,6 +2513,7 @@ private:
     uint32 _startupMs = 0;
     uint32 _formMs = 0;
     uint32 _missionMs = 0;
+    uint32 _recoveryMs = 0;
 };
 
 // ================================================================== commands
@@ -2298,6 +2538,7 @@ public:
             { "status", HandleStatus, SEC_GAMEMASTER, Console::Yes },
             { "start",  HandleStart,  SEC_GAMEMASTER, Console::Yes },
             { "stop",   HandleStop,   SEC_GAMEMASTER, Console::Yes },
+            { "cleanup", HandleCleanup, SEC_GAMEMASTER, Console::Yes },
             { "join",   HandleJoin,   SEC_PLAYER,     Console::No },
         };
         static ChatCommandTable root = { { "dngsim", sub } };
@@ -2477,9 +2718,39 @@ public:
                 handler->PSendSysMessage("  #{} {} - {} left - {} bots (guild {})", m.id, m.dungeonName,
                     DsimMon::FormatDuration(m.endsAt > now ? m.endsAt - now : 0), uint32(m.members.size()), m.guildId);
         }
+        if (RecoveryEnable && !g_journal.empty())
+            handler->PSendSysMessage("Recovery journal: {} bot(s) tracked (see .dngsim cleanup).", uint32(g_journal.size()));
         handler->SendSysMessage("Use .dngsim status <id> for details.");
         return true;
     }
+
+    // .dngsim cleanup [dry]   run the recovery sweep now and report; `dry` changes nothing.
+    static bool HandleCleanup(ChatHandler* handler, Optional<std::string> mode)
+    {
+        using namespace PBDSim;
+        bool const dryRun = mode && *mode == "dry";
+        if (mode && !dryRun)
+        {
+            handler->SendSysMessage("Usage: .dngsim cleanup [dry]");
+            return true;
+        }
+        RecoveryReport const report = RecoverOrphans(dryRun);
+        for (std::string const& line : report.lines)
+            handler->PSendSysMessage("{}", line);
+        if (dryRun)
+            handler->PSendSysMessage("Recovery (dry run, nothing changed): {} tracked, {} in active runs, "
+                "{} to send home, {} to release, {} offline or teleporting.",
+                report.tracked, report.active, report.evacuated, report.forgotten, report.retry);
+        else
+            handler->PSendSysMessage("Recovery: {} tracked, {} in active runs, {} sent home, {} released, "
+                "{} offline or teleporting (retried later).",
+                report.tracked, report.active, report.evacuated, report.forgotten, report.retry);
+        if (uint32 const untracked = CountUntrackedBotsInDungeons())
+            handler->PSendSysMessage("Note: {} other bot(s) are inside dungeons without a human in their group. "
+                "This module did not put them there, so they are left alone.", untracked);
+        return true;
+    }
+
 
     // Machine-readable mission detail for addons, restricted to the caller's own guild:
     //   GBM|MDETAIL_BEGIN|id
@@ -2518,6 +2789,11 @@ public:
     static bool HandleStart(ChatHandler* handler)
     {
         using namespace PBDSim;
+        if (sWorld->IsShuttingDown())
+        {
+            handler->SendSysMessage("DungeonSim: a shutdown is pending, not starting a run.");
+            return true;
+        }
         if (TryFormRun())
             handler->SendSysMessage("DungeonSim: launched a run.");
         else
