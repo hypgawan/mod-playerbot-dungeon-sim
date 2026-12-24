@@ -23,7 +23,7 @@
  *
  * Requires mod-dungeon-clear with DungeonClear.AllowAutonomousBotRuns = 1, and
  * this module's CMake must add mod-dungeon-clear/src to its include dirs so
- * DungeonClearAutoStart.h resolves.
+ * DungeonClearControl.h resolves.
  */
 
 #include "ScriptMgr.h"
@@ -59,17 +59,8 @@
 #include "Channel.h"
 #include "ChannelMgr.h"
 
- // mod-dungeon-clear entry point. Forward-declared rather than #included so this
- // module needs no include path into mod-dungeon-clear — both compile into the
- // shared `modules` static library, so the linker resolves the symbol directly.
- // (Definition: mod-dungeon-clear/src/Ai/Dungeon/DungeonClear/Action/DungeonClearChatActions.cpp,
- //  declared in mod-dungeon-clear/src/DungeonClearAutoStart.h — both come from the
- //  autonomous-bot-runs patch; upstream jrad7/mod-dungeon-clear does not have them.)
-namespace DungeonClearControl
-{
-    bool StartAutonomousClear(Player* anyGroupMember);
-    bool IsClearActive(Player* anyGroupMember);
-}
+// Public API of the patched mod-dungeon-clear (StartAutonomousClear, IsClearActive, DescribeClear).
+#include "DungeonClearControl.h"
 
 #include <algorithm>
 #include <cmath>
@@ -88,7 +79,6 @@ namespace DungeonClearControl
 #include "CharacterCache.h"
 #include "DsimMonitorUtil.h"
 #include "DsimSafety.h"
-#include "DungeonClearMonitor.h"   // DungeonClearControl::DescribeClear (needs the patched mod-dungeon-clear)
 
 using namespace Acore::ChatCommands;
 
@@ -206,6 +196,7 @@ namespace PBDSim
         // ---- monitoring (read by `.dngsim status <id>`; never changes behaviour) ----
         DsimMon::Timeline timeline;   // notable events, oldest dropped
         uint32 sampleMs = 0;          // time since the last dungeon-clear sample
+        bool clearActive = true;      // last IsClearActive answer (refreshed with each sample)
         std::string lastClearCategory;
         uint32 bossesKilled = 0;      // last sampled boss progress
         uint32 bossesTotal = 0;
@@ -387,21 +378,15 @@ namespace PBDSim
 
     static void GatherCandidates(std::vector<Cand>& out)
     {
-        std::shared_lock<std::shared_mutex> lock(*HashMapHolder<Player>::GetLock());
-        for (auto const& pair : ObjectAccessor::GetPlayers())
+        ForEachOnlinePlayer([&out](Player* p)
         {
-            Player* p = pair.second;
-            if (!p)
-                continue;
             PlayerbotAI* ai = GET_PLAYERBOT_AI(p);
             if (!ai || IsSelfBot(p))
-                continue;
+                return;
             if (OnlyRandomBots && !sRandomPlayerbotMgr.IsRandomBot(p))
-                continue;
-            if (p->GetLevel() < MinBotLevel)
-                continue;
-            if (!IsBotFree(p))
-                continue;
+                return;
+            if (p->GetLevel() < MinBotLevel || !IsBotFree(p))
+                return;
 
             Cand c;
             c.player = p;
@@ -411,7 +396,7 @@ namespace PBDSim
             c.tank = PlayerbotAI::IsTank(p);
             c.heal = PlayerbotAI::IsHeal(p);
             out.push_back(c);
-        }
+        });
     }
 
     static bool IsMapAvailable(uint32 mapId);  // defined below; used by LoadTemplates
@@ -487,47 +472,78 @@ namespace PBDSim
         return it == g_gate.end() || state >= it->second;
     }
 
-    static std::vector<DungeonTemplate> LoadTemplates(uint8 level, bool isRaid, std::vector<uint32> const& mapFilter)
+    // All dungeon templates, read once and kept in memory. The table is static
+    // game data; `.reload config` clears the cache so an edited table is re-read.
+    // Selection used to run this query (plus a per-row progression scan) on every
+    // formation attempt.
+    struct TemplateRow
     {
-        std::vector<DungeonTemplate> out;
-        std::string q =
-            "SELECT id, name, map_id, min_level, max_level, group_size, "
-            "entrance_x, entrance_y, entrance_z, entrance_o "
-            "FROM playerbot_dungeon_template WHERE is_raid = ";
-        q += isRaid ? "1" : "0";
-        q += " AND min_level <= " + std::to_string(uint32(level));
-        q += " AND max_level >= " + std::to_string(uint32(level));
-        if (!mapFilter.empty())
-        {
-            q += " AND map_id IN (";
-            for (size_t i = 0; i < mapFilter.size(); ++i)
-            {
-                if (i) q += ",";
-                q += std::to_string(mapFilter[i]);
-            }
-            q += ")";
-        }
+        DungeonTemplate d;
+        bool isRaid = false;
+    };
+    static std::vector<TemplateRow> g_templates;
+    static bool g_templatesLoaded = false;
 
-        QueryResult res = WorldDatabase.Query(q.c_str());
+    static void EnsureTemplatesLoaded()
+    {
+        if (g_templatesLoaded)
+            return;
+        g_templates.clear();
+        g_templatesLoaded = true;
+        QueryResult res = WorldDatabase.Query(
+            "SELECT id, name, map_id, min_level, max_level, group_size, "
+            "entrance_x, entrance_y, entrance_z, entrance_o, is_raid "
+            "FROM playerbot_dungeon_template");
         if (!res)
-            return out;
+            return;
         do
         {
             Field* f = res->Fetch();
-            DungeonTemplate d;
-            d.id = f[0].Get<uint32>();
-            d.name = f[1].Get<std::string>();
-            d.mapId = f[2].Get<uint16>();
-            d.minLevel = f[3].Get<uint8>();
-            d.maxLevel = f[4].Get<uint8>();
-            d.groupSize = f[5].Get<uint8>();
-            d.ex = f[6].Get<float>();
-            d.ey = f[7].Get<float>();
-            d.ez = f[8].Get<float>();
-            d.eo = f[9].Get<float>();
-            if (IsMapAvailable(d.mapId) && IsAllowedByProgression(d.mapId))   // disables table + progression gate
-                out.push_back(d);
+            TemplateRow r;
+            r.d.id = f[0].Get<uint32>();
+            r.d.name = f[1].Get<std::string>();
+            r.d.mapId = f[2].Get<uint16>();
+            r.d.minLevel = f[3].Get<uint8>();
+            r.d.maxLevel = f[4].Get<uint8>();
+            r.d.groupSize = f[5].Get<uint8>();
+            r.d.ex = f[6].Get<float>();
+            r.d.ey = f[7].Get<float>();
+            r.d.ez = f[8].Get<float>();
+            r.d.eo = f[9].Get<float>();
+            r.isRaid = f[10].Get<bool>();
+            g_templates.push_back(std::move(r));
         } while (res->NextRow());
+        LOG_INFO("module", "[DungeonSim] {} dungeon templates cached.", g_templates.size());
+    }
+
+    static std::vector<DungeonTemplate> LoadTemplates(uint8 level, bool isRaid, std::vector<uint32> const& mapFilter)
+    {
+        EnsureTemplatesLoaded();
+        // The progression reference scans the online players, so resolve it once
+        // per call instead of once per template row.
+        uint8 refState = 0;
+        bool const gated = ReferenceProgression(refState);
+        if (gated && !g_gateLoaded)
+            LoadGateTable();
+
+        std::vector<DungeonTemplate> out;
+        for (TemplateRow const& r : g_templates)
+        {
+            DungeonTemplate const& d = r.d;
+            if (r.isRaid != isRaid || d.minLevel > level || d.maxLevel < level)
+                continue;
+            if (!mapFilter.empty() && std::find(mapFilter.begin(), mapFilter.end(), d.mapId) == mapFilter.end())
+                continue;
+            if (!IsMapAvailable(d.mapId))   // `disables` table
+                continue;
+            if (gated)
+            {
+                auto it = g_gate.find(d.mapId);
+                if (it != g_gate.end() && refState < it->second)
+                    continue;
+            }
+            out.push_back(d);
+        }
         return out;
     }
 
@@ -1174,21 +1190,15 @@ namespace PBDSim
 
     static bool LoadMissionDungeon(uint32 id, DungeonTemplate& out)
     {
-        QueryResult row = WorldDatabase.Query(
-            "SELECT id, name, map_id, min_level, max_level, group_size, entrance_x, entrance_y, entrance_z, entrance_o "
-            "FROM playerbot_dungeon_template WHERE id = {} AND is_raid = 0 LIMIT 1", id);
-        if (!row)
-            return false;
-        Field* f = row->Fetch();
-        out.id = f[0].Get<uint32>();
-        out.name = f[1].Get<std::string>();
-        out.mapId = f[2].Get<uint32>();
-        out.minLevel = f[3].Get<uint8>();
-        out.maxLevel = f[4].Get<uint8>();
-        out.groupSize = f[5].Get<uint8>();
-        out.ex = f[6].Get<float>(); out.ey = f[7].Get<float>();
-        out.ez = f[8].Get<float>(); out.eo = f[9].Get<float>();
-        return IsMapAvailable(out.mapId) && IsAllowedByProgression(out.mapId);
+        EnsureTemplatesLoaded();
+        for (TemplateRow const& r : g_templates)
+        {
+            if (r.d.id != id || r.isRaid)
+                continue;
+            out = r.d;
+            return IsMapAvailable(out.mapId) && IsAllowedByProgression(out.mapId);
+        }
+        return false;
     }
 
     static bool StartGuildMission(Player* owner, uint32 dungeonId, GuildMission& created, std::string& error)
@@ -1324,7 +1334,7 @@ namespace PBDSim
 
     // -------------------------------------------------------------- formation
     // ------------------------------------------------------- content ladder
-    struct ContentStage { bool isRaid; std::vector<uint32> mapIds; uint32 attuneQuest; char const* label; };
+    struct ContentStage { bool isRaid; std::vector<uint32> mapIds; uint32 attuneQuest; };
 
     static std::vector<ContentStage> const& Ladder(uint8 cap)
     {
@@ -1333,18 +1343,18 @@ namespace PBDSim
         // itself is the progression gate ("earn your way up"), with an optional
         // real-attunement check layered on top.
         static std::vector<ContentStage> const l60 = {
-            { false, {},          0,    "Level 60 Dungeons" },
-            { true,  {409},       0,    "Molten Core" },
-            { true,  {249},       0,    "Onyxia's Lair" },
-            { true,  {469},       7761, "Blackwing Lair" },
-            { true,  {309, 509},  0,    "Zul'Gurub / Ruins of AQ" },
-            { true,  {531},       0,    "Temple of Ahn'Qiraj" },
-            { true,  {533},       0,    "Naxxramas" },
+            { false, {},          0 },
+            { true,  {409},       0 },
+            { true,  {249},       0 },
+            { true,  {469},       7761 },
+            { true,  {309, 509},  0 },
+            { true,  {531},       0 },
+            { true,  {533},       0 },
         };
         // 70/80 raid ladders slot in here next; for now higher caps run their
         // max-level 5-mans (heroics are is_raid = 0, so they flow through here).
         static std::vector<ContentStage> const lDungeonOnly = {
-            { false, {}, 0, "Max-level Dungeons" },
+            { false, {}, 0 },
         };
         return cap >= 70 ? lDungeonOnly : l60;
     }
@@ -2272,8 +2282,9 @@ namespace PBDSim
             {
                 run.sampleMs = 0;
                 SampleClear(run, leader);
+                run.clearActive = ClearStillActive(run);   // polled with the sample, not every tick
             }
-            bool const active = ClearStillActive(run);
+            bool const active = run.clearActive;
             bool const timedOut = run.stateMs > MaxRunMinutes * MINUTE * IN_MILLISECONDS;
             if (!active || timedOut)
             {
@@ -2403,7 +2414,8 @@ namespace PBDSim
         RecoveryEnable = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.Safety.Recovery.Enable", true);
         RecoveryIntervalSeconds = std::max<uint32>(5, sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Safety.Recovery.IntervalSeconds", 30));
         RecoveryMaxAgeDays = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Safety.Recovery.MaxAgeDays", 7);
-        g_gateLoaded = false;   // re-read the gate table on the next pick (`.reload config`)
+        g_gateLoaded = false;        // re-read the gate table on the next pick (`.reload config`)
+        g_templatesLoaded = false;   // ... and the template table
         if (ProgressionPolicy != 0 && !PbDsimIp::IsCompiledIn())
             LOG_WARN("module", "[DungeonSim] ProgressionPolicy is set but mod-individual-progression is not built in; gate disabled.");
         AnnounceLfgChat = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.AnnounceLfgChat", true);
@@ -2805,11 +2817,8 @@ public:
     {
         using namespace PBDSim;
         uint64 runId = 0;
-        if (param && !param->empty())
-        {
-            try { runId = std::stoull(*param); }
-            catch (...) { runId = 0; }
-        }
+        if (param && !param->empty() && !DsimMon::ParseId(*param, runId))
+            runId = 0;
         if (runId == 0)
         {
             handler->SendSysMessage("Usage: .dngsim stop <runId>  (see .dngsim status)");
@@ -2848,11 +2857,8 @@ public:
         }
 
         uint64 runId = 0;
-        if (param && !param->empty())
-        {
-            try { runId = std::stoull(*param); }
-            catch (...) { runId = 0; }
-        }
+        if (param && !param->empty() && !DsimMon::ParseId(*param, runId))
+            runId = 0;
 
         for (Run& r : g_runs)
         {

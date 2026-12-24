@@ -27,7 +27,7 @@ They are provided by the patched fork of mod-dungeon-clear (see Installation), n
 
 Then set `DungeonClear.AllowAutonomousBotRuns = 1` in `mod_dungeon_clear.conf`. The switch is server-side only, and a party containing any real player or self-bot is never started this way.
 
-Building against unpatched upstream fails with a missing header (`DungeonClearMonitor.h`) or, at link time, with
+Building against unpatched upstream fails with a missing header (`DungeonClearControl.h`) or, at link time, with
 `unresolved external symbol DungeonClearControl::StartAutonomousClear` / `IsClearActive`.
 
 ---
@@ -91,8 +91,8 @@ No other module is needed: the "bot is busy" registry (`src/BotActivityRegistry.
 
 ```
 cd azerothcore/modules
-git clone https://github.com/<you>/mod-playerbot-dungeon-sim
-git clone https://github.com/<you>/mod-dungeon-clear   # upstream + the patch
+git clone https://github.com/hypgawan/mod-playerbot-dungeon-sim
+git clone https://github.com/hypgawan/mod-dungeon-clear   # upstream + the patch
 # re-run CMake configure (sources are globbed at configure time), then rebuild
 ```
 
