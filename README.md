@@ -96,7 +96,7 @@ git clone https://github.com/hypgawan/mod-dungeon-clear   # upstream + the patch
 # re-run CMake configure (sources are globbed at configure time), then rebuild
 ```
 
-1. SQL under `data/sql/` is picked up by AzerothCore's DB updater (`db-world/`, `db-characters/`). If you apply it by hand, see `data/sql/manual/README_MANUAL_SQL.txt`. The `playerbot_dungeon_progression` table lives in the **characters** database.
+1. SQL under `data/sql/` is picked up by AzerothCore's DB updater (`db-world/`, `db-characters/`). If you apply it by hand, run the files of each `updates/` folder in name order against the matching database. The `playerbot_dungeon_progression` table lives in the **characters** database.
 2. Copy `conf/mod_playerbot_dungeon_sim.conf.dist` to your config directory and tune it.
 3. Copy `addon/GuildBotMissions/` into the client's `Interface/AddOns/` folder, then open the mission board with `/gbm`.
 
@@ -150,8 +150,9 @@ What you get:
 
 Things worth knowing:
 
-- Rewards are still given whenever the clear *started*, whatever the outcome. The outcome line tells you which kind of
-  run it was; the reward rule itself is unchanged.
+- A real 5-man run is rewarded only when every boss of the instance was killed. A wipe, a timeout, a stalled clear,
+  lost members or a clear that stopped early pays nothing, and the timeline says so ("No rewards: ..."). Offscreen raid
+  simulations and guild missions are timed and are not affected.
 - Simulated raids and guild missions are timed, offscreen simulations. They have a bot list but **no clear state**,
   because nothing is actually being cleared.
 - Finished runs and timelines live in memory only and are lost on restart. Guild missions are saved in the database and
@@ -209,7 +210,8 @@ configuration file.
 
 - **Members lost**: if playerbots logs bots out under a run and fewer than `MinGroupSize` remain online, the run is
   ended and the party is recalled.
-- **Stalled clear**: a clear in which no boss died for `Safety.StallMinutes` (default 20) is stopped.
+- **Stalled clear**: a clear that makes no progress for `Safety.StallMinutes` (default 20) is stopped. Progress is a boss
+  kill, or the leader moving at least 20 yards from where it last counted as progress.
 - **Circuit breaker**: after three failed starts in a row (for example the patched mod-dungeon-clear is missing, or
   `DungeonClear.AllowAutonomousBotRuns = 0`) the module stops forming runs for 5 minutes, then 10, 20, 40 and at most
   60, and logs one warning that names the likely cause. The first successful start resets it. `.dngsim status` shows

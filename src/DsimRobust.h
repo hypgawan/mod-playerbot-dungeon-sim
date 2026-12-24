@@ -72,7 +72,26 @@ namespace DsimRobust
         return online < minSize;
     }
 
-    // The clear is stuck when no boss died for `stallMinutes`. 0 turns the check off.
+    // The run counts as a success only when every boss of the instance is dead. A failed run
+    // (wipe, timeout, stall, lost members) is paid nothing.
+    inline bool RunCleared(std::uint32_t bossesKilled, std::uint32_t bossesTotal)
+    {
+        return bossesTotal > 0 && bossesKilled >= bossesTotal;
+    }
+
+    // The party moved far enough from its last anchor point to count as making progress.
+    inline bool MovedEnough(float distanceYards, float minYards)
+    {
+        return distanceYards >= minYards;
+    }
+
+    // A homebind is usable when it is not the empty (0,0,0) default of a character that never set one.
+    inline bool HomebindUsable(float x, float y, float z)
+    {
+        return !(x == 0.0f && y == 0.0f && z == 0.0f);
+    }
+
+    // The clear is stuck when no progress (boss kill or movement) was made for `stallMinutes`. 0 turns the check off.
     inline bool ClearStalled(std::uint64_t msSinceProgress, std::uint32_t stallMinutes)
     {
         return stallMinutes > 0 && msSinceProgress > std::uint64_t(stallMinutes) * 60u * 1000u;

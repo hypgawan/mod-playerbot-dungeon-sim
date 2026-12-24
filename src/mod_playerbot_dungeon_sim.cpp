@@ -201,6 +201,9 @@ namespace PBDSim
         // ---- monitoring (read by `.dngsim status <id>`; never changes behaviour) ----
         DsimMon::Timeline timeline;   // notable events, oldest dropped
         uint32 sampleMs = 0;          // time since the last dungeon-clear sample
+        float anchorX = 0.f, anchorY = 0.f, anchorZ = 0.f;   // where the leader last counted as progress
+        uint32 anchorMap = 0;
+        bool anchorSet = false;
         uint32 leaderGoneMs = 0;      // how long the leader has been missing from the world
         uint32 leaderLastMap = 0;     // where the leader was last seen in the world
         bool leaderLastDead = false;
@@ -1353,6 +1356,20 @@ namespace PBDSim
             BotActivity::Release(g.GetCounter());
     }
 
+    // Sends a bot to its hearthstone location (its homebind, no cast, no cooldown). A bot without a
+    // usable homebind, or one the core refuses to move there, goes to its faction capital instead.
+    static void SendHome(Player* bot)
+    {
+        if (DsimRobust::HomebindUsable(bot->m_homebindX, bot->m_homebindY, bot->m_homebindZ) &&
+            bot->TeleportTo(bot->m_homebindMapId, bot->m_homebindX, bot->m_homebindY, bot->m_homebindZ,
+                bot->GetOrientation()))
+            return;
+        if (bot->GetTeamId() == TEAM_ALLIANCE)
+            bot->TeleportTo(0, -8833.38f, 628.62f, 94.00f, 0.50f);   // Stormwind
+        else
+            bot->TeleportTo(1, 1568.00f, -4400.00f, 8.40f, 4.00f);   // Orgrimmar
+    }
+
     static void ReturnAndDisband(Run& run)
     {
         ReleaseRunBots(run);   // free these bots for other activities (incl. world PvP)
@@ -1366,10 +1383,7 @@ namespace PBDSim
                 group = m->GetGroup();
             if (ReturnToCityOnEnd && run.mode == RUN_MODE_REAL && m->IsInWorld() && !m->IsBeingTeleported())
             {
-                if (m->GetTeamId() == TEAM_ALLIANCE)
-                    m->TeleportTo(0, -8833.38f, 628.62f, 94.00f, 0.50f);   // Stormwind
-                else
-                    m->TeleportTo(1, 1568.00f, -4400.00f, 8.40f, 4.00f);   // Orgrimmar
+                SendHome(m);   // hearthstone location first, faction capital as the fallback
             }
         }
         if (group)
@@ -1880,8 +1894,7 @@ namespace PBDSim
         }
     }
 
-    // Human summary of how a clear ended. Rewards do not depend on it: AwardRun fires
-    // whenever the clear started.
+    // Human summary of how a clear ended. Rewards depend on the kill count (RunCleared), see the finish branch.
     static std::string DescribeResult(Run const& run, bool timedOut)
     {
         std::string const bosses = run.bossesTotal
@@ -2114,11 +2127,6 @@ namespace PBDSim
 
     // The hearthstone's destination without the cast or the cooldown (the core itself relocates
     // players this way, see Map.cpp and MovementHandler.cpp).
-    static void SendHome(Player* bot)
-    {
-        bot->TeleportTo(bot->m_homebindMapId, bot->m_homebindX, bot->m_homebindY, bot->m_homebindZ,
-            bot->GetOrientation());
-    }
 
     struct RecoveryReport
     {
@@ -2250,6 +2258,29 @@ namespace PBDSim
     }
 
     static constexpr uint32 LeaderGraceMs = 10000;
+    static constexpr float StallMoveYards = 20.0f;   // moving this far from the anchor counts as progress
+
+    // Progress is a boss kill (handled in SampleClear) or the leader getting well away from where it
+    // last counted as progress. A party that really is stuck on a door or in a pathing loop stays
+    // within a few yards, while a slow clear of a large instance keeps moving.
+    static void UpdateProgressAnchor(Run& run, Player* leader)
+    {
+        if (!leader || !leader->IsInWorld())
+            return;
+        bool moved = !run.anchorSet || run.anchorMap != leader->GetMapId();
+        if (!moved)
+            moved = DsimRobust::MovedEnough(
+                leader->GetDistance(run.anchorX, run.anchorY, run.anchorZ), StallMoveYards);
+        if (!moved)
+            return;
+        if (run.anchorSet)
+            run.progressMs = 0;
+        run.anchorSet = true;
+        run.anchorMap = leader->GetMapId();
+        run.anchorX = leader->GetPositionX();
+        run.anchorY = leader->GetPositionY();
+        run.anchorZ = leader->GetPositionZ();
+    }
 
     // Says what became of the leader, so a run that ends on it can be explained afterwards.
     static std::string DescribeMissingLeader(Run const& run)
@@ -2396,6 +2427,7 @@ namespace PBDSim
                 run.sampleMs = 0;
                 SampleClear(run, leader);
                 run.clearActive = ClearStillActive(run);   // polled with the sample, not every tick
+                UpdateProgressAnchor(run, leader);
             }
             run.progressMs += diff;
             bool const active = run.clearActive;
@@ -2416,27 +2448,32 @@ namespace PBDSim
                 {
                     LOG_WARN("module", "[DungeonSim] Run #{} {}: only {} member(s) left online; ending it.",
                         run.id, run.name, online);
-                    if (run.clearStarted)
-                        AwardRun(run);
+                    Note(run, "No rewards: the run failed");
                     EndRun(run, "Members lost (" + std::to_string(online) + " online)");
                     break;
                 }
                 if (DsimRobust::ClearStalled(run.progressMs, StallMinutes))
                 {
-                    LOG_WARN("module", "[DungeonSim] Run #{} {}: no boss died for {} min; ending it.",
+                    LOG_WARN("module", "[DungeonSim] Run #{} {}: no boss killed and no movement for {} min; ending it.",
                         run.id, run.name, StallMinutes);
-                    EndRun(run, "Stalled (no boss killed for " + std::to_string(StallMinutes) + " min)");
+                    Note(run, "No rewards: the run failed");
+                    EndRun(run, "Stalled (no progress for " + std::to_string(StallMinutes) + " min)");
                     break;
                 }
             }
             if (!active || timedOut)
             {
-                // The clear actually ran (live combat happened); guarantee the
-                // party's gearing/progression regardless of how live looting went.
-                if (run.clearStarted)
-                    AwardRun(run);
                 // One last read: the final boss may have died since the previous sample.
                 SampleClear(run, leader);
+                // Only a fully cleared instance is paid. A run that ended any other way (wipe, timeout,
+                // clear stopped) gets nothing; the outcome says why.
+                if (run.clearStarted)
+                {
+                    if (DsimRobust::RunCleared(run.bossesKilled, run.bossesTotal))
+                        AwardRun(run);
+                    else
+                        Note(run, "No rewards: not every boss was killed");
+                }
                 std::string const result = DescribeResult(run, timedOut);
                 LOG_INFO("module", "[DungeonSim] Run #{} {} finished: {}.", run.id, run.name, result);
                 EndRun(run, result);

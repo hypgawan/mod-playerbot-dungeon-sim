@@ -97,9 +97,10 @@ PlayerbotDungeonSim.StartupDelaySeconds = 120
 
 #
 #    PlayerbotDungeonSim.ReturnToCityOnEnd
-#        When a run ends, teleport the bots back to their faction capital and
-#        disband the group. With 0, just disband in place (leaving the dungeon
-#        map still strips the dungeon-clear strategy).
+#        When a run ends, teleport the bots to their hearthstone location (their
+#        homebind), or to their faction capital if that fails, and disband the
+#        group. With 0, just disband in place (leaving the dungeon map still
+#        strips the dungeon-clear strategy).
 #        Default: 1
 #
 PlayerbotDungeonSim.ReturnToCityOnEnd = 1
@@ -438,9 +439,10 @@ PlayerbotDungeonSim.Safety.Recovery.StrayWindowMinutes = 10
 
 #
 #    PlayerbotDungeonSim.Safety.StallMinutes
-#        A clear in which no boss died for this many minutes is stopped and its bots are recalled
-#        (stuck on a door, pathing loop, party idle). Ignored when higher than MaxRunMinutes.
-#        0 = off.
+#        A clear that makes no progress for this many minutes is stopped and its bots are recalled
+#        (stuck on a door, pathing loop, party idle). Progress is a boss kill or the party leader
+#        moving at least 20 yards from where it last counted as progress, so a slow clear of a large
+#        dungeon is not cut. Ignored when higher than MaxRunMinutes. 0 = off.
 #
 #        Default: 20
 #

@@ -48,6 +48,11 @@ int main()
     CHECK(MissionExpired(1000, 1000 + 7 * 86400, 7));
     CHECK(!MissionExpired(1000, 1000 + 99 * 86400, 0));
 
+    CHECK(RunCleared(4, 4) && RunCleared(5, 4));
+    CHECK(!RunCleared(3, 4) && !RunCleared(0, 0));   // unknown boss count is not a proven success
+    CHECK(MovedEnough(20.0f, 20.0f) && !MovedEnough(19.9f, 20.0f));
+    CHECK(!HomebindUsable(0.f, 0.f, 0.f) && HomebindUsable(-8833.f, 628.f, 94.f));
+
     std::puts(g_fail ? "FAILED" : "ALL PASSED");
     return g_fail != 0;
 }
