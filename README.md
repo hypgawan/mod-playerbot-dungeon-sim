@@ -96,7 +96,7 @@ git clone https://github.com/hypgawan/mod-dungeon-clear   # upstream + the patch
 # re-run CMake configure (sources are globbed at configure time), then rebuild
 ```
 
-1. SQL under `data/sql/` is picked up by AzerothCore's DB updater (`db-world/`, `db-characters/`). If you apply it by hand, run the files of each `updates/` folder in name order against the matching database. The `playerbot_dungeon_progression` table lives in the **characters** database.
+1. SQL under `data/sql/` is picked up by AzerothCore's DB updater (`db-world/`, `db-characters/`). The layout follows the official modules: `base/` holds the schema for a first install and `updates/` holds every later change as a new dated file (never edit one that was already released). The updater applies both, in file-name order. By hand, run the files of `base/` and `updates/` together in name order against the matching database. `tools/check_sql_install.sh` checks that a fresh install and an old install end with the same tables. The `playerbot_dungeon_progression` table lives in the **characters** database.
 2. Copy `conf/mod_playerbot_dungeon_sim.conf.dist` to your config directory and tune it.
 3. Copy `addon/GuildBotMissions/` into the client's `Interface/AddOns/` folder, then open the mission board with `/gbm`.
 
