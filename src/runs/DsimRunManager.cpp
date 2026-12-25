@@ -1,0 +1,457 @@
+#include "runs/DsimRunManager.h"
+
+#include "GameTime.h"
+#include "Group.h"
+#include "Log.h"
+#include "Map.h"
+#include "ObjectAccessor.h"
+#include "Player.h"
+#include "PlayerbotAI.h"
+#include "Playerbots.h"
+#include "Random.h"
+#include "WorldSession.h"
+
+// Public API of the patched mod-dungeon-clear (StartAutonomousClear, IsClearActive).
+#include "DungeonClearControl.h"
+
+#include "common/DsimConfig.h"
+#include "common/DsimPlayerUtil.h"
+#include "compat/BotActivityRegistry.h"
+#include "monitoring/DsimMonitor.h"
+#include "rewards/DsimLoot.h"
+#include "social/DsimSocial.h"
+
+#include <algorithm>
+#include <string>
+
+namespace PBDSim
+{
+    namespace
+    {
+        std::vector<Run> g_runs;
+
+        uint64 g_nextRunId = 1;
+
+        // Pauses formation of new runs after repeated start failures (patched mod-dungeon-clear missing,
+        // DungeonClear.AllowAutonomousBotRuns = 0, instance limits): 3 failures in a row -> wait 5 min,
+        // then 10, 20, 40, up to 60. The first successful clear start resets it.
+        DsimRobust::CircuitBreaker g_formBreaker(3, 5u * 60u * 1000u, 60u * 60u * 1000u);
+
+        void NoteStartFailure(char const* why)
+        {
+            if (g_formBreaker.OnFailure())
+                LOG_WARN("module",
+                    "[DungeonSim] {} Pausing new runs for {} s. Check that mod-dungeon-clear is the patched fork and "
+                    "DungeonClear.AllowAutonomousBotRuns = 1, then wait or use `.dngsim start`.",
+                    why, g_formBreaker.PauseLeftMs() / 1000);
+        }
+
+        // True while the dungeon-clear run is still active. StartAutonomousClear
+        // enables the clear on the tank FindLeaderTank elects, which may not be
+        // run.leaderGuid, so we check EVERY member rather than one assumed leader.
+        // The value lookup is null-checked: a bot whose context has no DC values
+        // registered returns null from GetValue, and dereferencing that null was the
+        // crash (mod_playerbot_dungeon_sim.cpp line 348).
+        bool ClearStillActive(Run const& run)
+        {
+            // Ask mod-dungeon-clear itself. The old standalone "dungeon clear enabled"
+            // context value no longer exists (the flag moved into DcRunState), so
+            // reading it returned null and every run looked finished on its first tick.
+            // IsClearActive resolves the run owner through the group, dead tank or not,
+            // so any one living in-world member is enough; we try them all in case one
+            // is mid-teleport.
+            for (ObjectGuid const& g : run.members)
+            {
+                Player* m = ObjectAccessor::FindPlayer(g);
+                if (m && m->IsInWorld() && DungeonClearControl::IsClearActive(m))
+                    return true;
+            }
+            return false;
+        }
+
+        void ReleaseRunBots(Run const& run)
+        {
+            for (ObjectGuid const& g : run.members)
+                BotActivity::Release(g.GetCounter());
+        }
+
+        void ReturnAndDisband(Run& run)
+        {
+            ReleaseRunBots(run);   // free these bots for other activities (incl. world PvP)
+            Group* group = nullptr;
+            for (ObjectGuid const& g : run.members)
+            {
+                Player* m = ObjectAccessor::FindPlayer(g);
+                if (!m)
+                    continue;
+                if (!group && m->GetGroup())
+                    group = m->GetGroup();
+                if (Cfg().ReturnToCityOnEnd && run.mode == RUN_MODE_REAL && m->IsInWorld() && !m->IsBeingTeleported())
+                {
+                    SendHome(m);   // hearthstone location first, faction capital as the fallback
+                }
+            }
+            if (group)
+                group->Disband();
+        }
+
+        uint32 CountLivingMembers(Run const& run, Player* leader, uint32& insideAndAlive)
+        {
+            insideAndAlive = 0;
+            uint32 present = 0;
+            for (ObjectGuid const& g : run.members)
+            {
+                Player* m = ObjectAccessor::FindPlayer(g);
+                if (!m || !m->IsInWorld())
+                    continue;
+                ++present;
+                if (m->IsAlive() && (m == leader || SameInstance(m, leader)) && OnInstanceMap(m, run.mapId))
+                    ++insideAndAlive;
+            }
+            return present;
+        }
+
+        constexpr uint32 LeaderGraceMs = 10000;
+        constexpr float StallMoveYards = 20.0f;   // moving this far from the anchor counts as progress
+
+        // Progress is a boss kill (handled in SampleClear) or the leader getting well away from where it
+        // last counted as progress. A party that really is stuck on a door or in a pathing loop stays
+        // within a few yards, while a slow clear of a large instance keeps moving.
+        void UpdateProgressAnchor(Run& run, Player* leader)
+        {
+            if (!leader || !leader->IsInWorld())
+                return;
+            bool moved = !run.anchorSet || run.anchorMap != leader->GetMapId();
+            if (!moved)
+                moved = DsimRobust::MovedEnough(
+                    leader->GetDistance(run.anchorX, run.anchorY, run.anchorZ), StallMoveYards);
+            if (!moved)
+                return;
+            if (run.anchorSet)
+                run.progressMs = 0;
+            run.anchorSet = true;
+            run.anchorMap = leader->GetMapId();
+            run.anchorX = leader->GetPositionX();
+            run.anchorY = leader->GetPositionY();
+            run.anchorZ = leader->GetPositionZ();
+        }
+
+        // Says what became of the leader, so a run that ends on it can be explained afterwards.
+        std::string DescribeMissingLeader(Run const& run)
+        {
+            std::string text = "Leader missing for " + std::to_string(LeaderGraceMs / 1000) + " s: ";
+            Player* connected = ObjectAccessor::FindConnectedPlayer(run.leaderGuid);
+            if (!connected)
+                text += "offline (logged out)";
+            else
+                text += "connected but not in world (map " + std::to_string(connected->GetMapId())
+                    + (connected->IsBeingTeleported() ? ", teleporting" : "") + ")";
+            text += "; last seen in world on map " + std::to_string(run.leaderLastMap)
+                + (run.leaderLastDead ? ", dead" : ", alive");
+            return text;
+        }
+
+        // Keeps track of the leader. A map change or a short teleport takes the leader out of the
+        // world for a moment, so it gets a few seconds before it counts as gone; then the run ends and
+        // whoever is left is recalled. False while that grace period runs: the run waits this tick.
+        bool TrackLeader(Run& run, Player* leader, uint32 diff)
+        {
+            if (leader && leader->IsInWorld())
+            {
+                run.leaderGoneMs = 0;
+                run.leaderLastMap = leader->GetMapId();
+                run.leaderLastDead = leader->isDead();
+                return true;
+            }
+            if (run.state == RUN_RETURNING)
+                return true;
+            run.leaderGoneMs += diff;
+            if (run.leaderGoneMs < LeaderGraceMs)
+                return false;
+            std::string const why = DescribeMissingLeader(run);
+            LOG_WARN("module", "[DungeonSim] Run #{} {}: {}", run.id, run.name, why);
+            Note(run, why);
+            EndRun(run, "Leader left the world");
+            return true;
+        }
+
+        void AdvanceStaging(Run& run, Player* leader)
+        {
+            // Loiter in the city, advertising, then head to the dungeon. One
+            // extra LFG shout partway through so passers-by see them looking.
+            if (!run.midAnnounced && run.stateMs > (Cfg().StageSeconds / 2) * IN_MILLISECONDS)
+            {
+                AnnounceLfg(leader, run.name, run.guildId != 0, uint32(run.members.size()), 5);
+                run.midAnnounced = true;
+            }
+            if (run.stateMs > Cfg().StageSeconds * IN_MILLISECONDS)
+            {
+                Note(run, "Staging done, heading to the dungeon");
+                run.state = RUN_ENTERING;
+                run.stateMs = 0;
+            }
+        }
+
+        void AdvanceEntering(Run& run, Player* leader)
+        {
+            // Only all-bot groups get force-teleported in. If a real player
+            // joined, the party enters the normal way (player walks/summons,
+            // bots follow) — we just wait for everyone to be inside.
+            bool const botOnly = !RunHasRealPlayer(run);
+
+            // Leader enters first so the instance exists for the rest.
+            if (!OnInstanceMap(leader, run.mapId))
+            {
+                if (botOnly && !leader->IsBeingTeleported() && !leader->IsInCombat())
+                    leader->TeleportTo(run.mapId, run.sx, run.sy, run.sz, run.so);
+                return;
+            }
+
+            // Bring in any follower not yet in the leader's instance copy.
+            if (botOnly)
+            {
+                for (ObjectGuid const& g : run.members)
+                {
+                    if (g == run.leaderGuid)
+                        continue;
+                    Player* m = ObjectAccessor::FindPlayer(g);
+                    if (!m || !m->IsInWorld() || m->IsBeingTeleported())
+                        continue;
+                    if (OnInstanceMap(m, run.mapId) && SameInstance(m, leader))
+                        continue;
+                    float const ox = run.sx + frand(-Cfg().EntranceSpread, Cfg().EntranceSpread);
+                    float const oy = run.sy + frand(-Cfg().EntranceSpread, Cfg().EntranceSpread);
+                    m->TeleportTo(run.mapId, ox, oy, run.sz, run.so);
+                }
+            }
+
+            uint32 insideAlive = 0;
+            uint32 const present = CountLivingMembers(run, leader, insideAlive);
+
+            bool const everyoneIn = present > 0 && insideAlive >= present;
+            bool const timedOut = run.stateMs > Cfg().EnterTimeoutSeconds * IN_MILLISECONDS;
+
+            // The leader must be FULLY settled on the instance before we hand
+            // off to the dungeon-clear driver. OnInstanceMap can already be
+            // true during the final phase of a teleport (map assigned, player
+            // not yet in-world), and StartAutonomousClear -> EnableClearOnLeader
+            // computes NextDungeonBoss against that half-loaded instance, which
+            // returns a garbage optional and crashes on the announce. Waiting a
+            // tick for IsInWorld() && !IsBeingTeleported() closes the race.
+            bool const leaderReady =
+                leader && leader->IsInWorld() && !leader->IsBeingTeleported();
+
+            if (leaderReady && (everyoneIn || (timedOut && insideAlive >= Cfg().MinGroupSize)))
+            {
+                if (DungeonClearControl::StartAutonomousClear(leader))
+                {
+                    run.clearStarted = true;
+                    g_formBreaker.OnSuccess();
+                    run.state = RUN_CLEARING;
+                    run.stateMs = 0;
+                    Note(run, "Clear started (" + std::to_string(insideAlive) + " inside)");
+                    LOG_INFO("module", "[DungeonSim] Run #{} {}: clear started ({} inside).",
+                        run.id, run.name, insideAlive);
+                }
+                else if (timedOut)
+                {
+                    LOG_WARN("module", "[DungeonSim] Run #{} {}: could not start clear (no elected tank?). Recalling.",
+                        run.id, run.name);
+                    EndRun(run, "Clear could not start (no elected tank)");
+                    NoteStartFailure("The clear could not start.");
+                }
+            }
+            else if (timedOut)
+            {
+                LOG_WARN("module", "[DungeonSim] Run #{} {}: only {} bot(s) made it inside; recalling.",
+                    run.id, run.name, insideAlive);
+                EndRun(run, "Only " + std::to_string(insideAlive) + " bot(s) made it inside");
+                NoteStartFailure("Runs keep failing to get the party inside.");
+            }
+        }
+
+        void AdvanceClearing(Run& run, Player* leader, uint32 diff)
+        {
+            run.sampleMs += diff;
+            if (run.sampleMs >= ClearSampleMs)
+            {
+                run.sampleMs = 0;
+                SampleClear(run, leader);
+                run.clearActive = ClearStillActive(run);   // polled with the sample, not every tick
+                UpdateProgressAnchor(run, leader);
+            }
+            run.progressMs += diff;
+            bool const active = run.clearActive;
+            bool const timedOut = run.stateMs > Cfg().MaxRunMinutes * MINUTE * IN_MILLISECONDS;
+
+            // Broken-run checks (only while the clear is otherwise healthy). Both end the run through
+            // the normal path, so bots are recalled and the run is archived with the reason.
+            if (active && !timedOut)
+            {
+                uint32 online = 0;
+                for (ObjectGuid const& g : run.members)
+                {
+                    Player* m = ObjectAccessor::FindPlayer(g);
+                    if (m && m->IsInWorld())
+                        ++online;
+                }
+                if (DsimRobust::MembersLost(online, Cfg().MinGroupSize))
+                {
+                    LOG_WARN("module", "[DungeonSim] Run #{} {}: only {} member(s) left online; ending it.",
+                        run.id, run.name, online);
+                    Note(run, "No rewards: the run failed");
+                    EndRun(run, "Members lost (" + std::to_string(online) + " online)");
+                    return;
+                }
+                if (DsimRobust::ClearStalled(run.progressMs, Cfg().StallMinutes))
+                {
+                    LOG_WARN("module", "[DungeonSim] Run #{} {}: no boss killed and no movement for {} min; ending it.",
+                        run.id, run.name, Cfg().StallMinutes);
+                    Note(run, "No rewards: the run failed");
+                    EndRun(run, "Stalled (no progress for " + std::to_string(Cfg().StallMinutes) + " min)");
+                    return;
+                }
+            }
+            if (!active || timedOut)
+            {
+                // One last read: the final boss may have died since the previous sample.
+                SampleClear(run, leader);
+                // Only a fully cleared instance is paid. A run that ended any other way (wipe, timeout,
+                // clear stopped) gets nothing; the outcome says why.
+                if (run.clearStarted)
+                {
+                    if (DsimRobust::RunCleared(run.bossesKilled, run.bossesTotal))
+                        AwardRun(run);
+                    else
+                        Note(run, "No rewards: not every boss was killed");
+                }
+                std::string const result = DescribeResult(run, timedOut);
+                LOG_INFO("module", "[DungeonSim] Run #{} {} finished: {}.", run.id, run.name, result);
+                EndRun(run, result);
+            }
+        }
+
+        void AdvanceSimming(Run& run)
+        {
+            // Offscreen raid progression: no teleport, no dungeon clear. After
+            // the sim duration, award the raid's real boss loot + tier credit.
+            if (run.stateMs > Cfg().SimDurationMinutes * MINUTE * IN_MILLISECONDS)
+            {
+                AwardRun(run);
+                LOG_INFO("module", "[DungeonSim] Sim raid #{} {} completed; awarded.",
+                    run.id, run.name);
+                EndRun(run, "Completed (rewards awarded)");
+            }
+        }
+
+        void AdvanceReturning(Run& run)
+        {
+            ArchiveRun(run);   // snapshot the bots while they are still grouped
+            ReturnAndDisband(run);
+            run.id = 0;  // flag for removal by the caller
+        }
+
+        // One world tick of a run. The leader check runs first, in every state: when it ends the
+        // run, the run goes through RUN_RETURNING in this same tick. So the staging, entering and
+        // clearing steps only ever run with the leader in world.
+        void AdvanceRun(Run& run, uint32 diff)
+        {
+            run.stateMs += diff;
+            run.totalMs += diff;
+
+            Player* leader = ObjectAccessor::FindPlayer(run.leaderGuid);
+            if (!TrackLeader(run, leader, diff))
+                return;
+
+            switch (run.state)
+            {
+                case RUN_STAGING:   AdvanceStaging(run, leader); break;
+                case RUN_ENTERING:  AdvanceEntering(run, leader); break;
+                case RUN_CLEARING:  AdvanceClearing(run, leader, diff); break;
+                case RUN_SIMMING:   AdvanceSimming(run); break;
+                case RUN_RETURNING: AdvanceReturning(run); break;
+            }
+        }
+    }
+
+    std::vector<Run>& Runs()
+    {
+        return g_runs;
+    }
+
+    void AddRun(Run const& run)
+    {
+        g_runs.push_back(run);
+    }
+
+    uint64 NextRunId()
+    {
+        return g_nextRunId++;
+    }
+
+    DsimRobust::CircuitBreaker& FormBreaker()
+    {
+        return g_formBreaker;
+    }
+
+    bool InAnyRun(ObjectGuid guid)
+    {
+        for (Run const& r : g_runs)
+            for (ObjectGuid const& g : r.members)
+                if (g == guid)
+                    return true;
+        return false;
+    }
+
+    // A bot we may safely pull into a fresh run: alive, idle, ungrouped, not
+    // already inside an instance, and one of our random bots.
+    bool IsBotFree(Player* p)
+    {
+        if (!p || !p->IsInWorld())
+            return false;
+        if (!p->IsAlive() || p->IsBeingTeleported() || p->IsInFlight())
+            return false;
+        if (p->IsInCombat())
+            return false;
+        if (p->GetGroup())
+            return false;
+        if (p->GetMap() && p->GetMap()->IsDungeon())
+            return false;
+        if (p->GetSession() && p->GetSession()->GetSecurity() > SEC_PLAYER)
+            return false;
+        if (InAnyRun(p->GetGUID()))
+            return false;
+        if (BotActivity::IsReserved(p->GetGUID().GetCounter()))
+            return false;   // busy: player-group, pvp-life, another run, etc.
+        return true;
+    }
+
+    bool RunHasRealPlayer(Run const& run)
+    {
+        for (ObjectGuid const& g : run.members)
+        {
+            Player* m = ObjectAccessor::FindPlayer(g);
+            if (!m)
+                continue;
+            PlayerbotAI* ai = GET_PLAYERBOT_AI(m);
+            if (!ai || IsSelfBot(m))
+                return true;
+        }
+        return false;
+    }
+
+    void ReserveRunBots(Run const& run)
+    {
+        for (ObjectGuid const& g : run.members)
+            BotActivity::Reserve(g.GetCounter());
+    }
+
+    void Tick(uint32 diff)
+    {
+        for (Run& run : g_runs)
+            AdvanceRun(run, diff);
+
+        g_runs.erase(std::remove_if(g_runs.begin(), g_runs.end(),
+            [](Run const& r) { return r.id == 0; }), g_runs.end());
+    }
+}
