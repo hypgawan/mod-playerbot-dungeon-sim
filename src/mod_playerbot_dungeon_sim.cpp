@@ -61,7 +61,12 @@
 
 // Public API of the patched mod-dungeon-clear (StartAutonomousClear, IsClearActive, DescribeClear).
 #include "DungeonClearControl.h"
+#include "common/DsimConfig.h"
+#include "common/DsimPlayerUtil.h"
 #include "common/DsimRobust.h"
+#include "common/DsimTypes.h"
+#include "content/DsimContent.h"
+#include "rewards/DsimLoot.h"
 
 #include <algorithm>
 #include <cmath>
@@ -85,153 +90,7 @@ using namespace Acore::ChatCommands;
 
 namespace PBDSim
 {
-    // ---- config ----
-    static bool     Enable = true;
-    static bool     OnlyRandomBots = true;   // only ever touch sRandomPlayerbotMgr bots
-    static uint32   TickSeconds = 30;     // how often we try to launch a new run
-    static uint32   MaxConcurrentRuns = 3;
-    static uint32   MinBotLevel = 15;
-    static uint32   LevelBandWidth = 4;      // max level spread between tank and a groupmate
-    static uint32   MinGroupSize = 3;      // need at least this many (incl. tank) to launch
-    static float    EntranceSpread = 4.0f;   // yards of scatter at the instance start
-    static uint32   EnterTimeoutSeconds = 60;    // give up assembling inside after this
-    static uint32   MaxRunMinutes = 45;     // hard cap on a clear before we recall the party
-    static uint32   StartupDelaySeconds = 120;   // let playerbots finish login churn first
-    static bool     ReturnToCityOnEnd = true;
-
-    // ---- progression / gearing ----
-    static bool     AwardEnabled = true;   // guaranteed gearing on completion
-    static bool     AwardPrefixedBotsOnly = true; // bonus pool never gears non-prefixed accounts
-    static uint32   AwardItemsPerRun = 1;      // best upgrades granted per bot per run
-    static bool     AwardEquip = true;   // auto-equip awarded upgrades
-    static uint32   AwardGoldCopper = 50000;  // 5g per completed run
-    static uint32   ClearsToAdvanceTier = 8;     // completions before the next content tier
-    static uint32   LegendaryChance = 2000;   // 1-in-N legendary roll per completed run (0 = off)
-    static uint32   LegendaryMinTier = 4;      // must be this deep in the raid ladder to be eligible
-    static uint32   LegendaryMinItemLevel = 70;  // gear gate: avg equipped item level required
-
-    // ---- player-led companion personal loot ----
-    // GEAR LANE: bots grouped WITH a real player. Do not merge with the
-    // autonomous dungeon-sim completion awards below. See
-    // mod-playerbots/docs/TAKEOVER.md and BotGearLane.
-    static bool     PersonalLootEnabled = true;
-    static uint32   PersonalLootItemsPerKill = 1;
-    static float    PersonalLootRange = 200.0f;
-
-    // ---- player-dispatched guild missions ----
-    static bool     GuildMissionsEnabled = true;
-    static uint32   GuildMissionMinSeconds = 120;
-    static uint32   GuildMissionMaxSeconds = 300;
-    static uint32   GuildMissionItemsPerBot = 2;
-
-    // ---- raids / sim mode ----
-    static uint32   SimDurationMinutes = 30;     // offscreen raid "run" length before award
-    // ---- Individual Progression gate ----
-    // 0 = off, 1 = follow the highest progression among online human players
-    // (solo server: that is YOUR character), 2 = fixed state from the conf.
-    static uint32   ProgressionPolicy = 1;
-    static uint32   ProgressionFixedState = 0;      // policy 2
-    static uint32   ProgressionOfflineState = 0;    // policy 1, no human online and nothing cached yet
-
-    // ---- shutdown / crash safety ----
-    static uint32   ShutdownRecallSeconds = 90;     // recall runs this long before a scheduled shutdown (0 = off)
-    static bool     RecoveryEnable = true;          // move orphaned bots out of dungeons
-    static uint32   RecoveryIntervalSeconds = 30;
-    static uint32   RecoveryMaxAgeDays = 7;         // forget never-returning bots after this long (0 = never)
-    static bool     StrayBotsOnStartup = true;      // after a start, send bots found alone in dungeons home
-    static uint32   StrayWindowMinutes = 10;        // ... during this long after the start
-    static uint32   StallMinutes = 20;              // end a clear in which no boss died for this long (0 = off)
-    static uint32   MissionExpireDays = 7;          // drop a finished guild mission nobody could collect (0 = never)
-    static bool     RequireRealAttunement = false; // gate raids on the actual attune quest
-
-    // ---- social / LFG ----
-    static bool     AnnounceLfgChat = true;   // bots post in the LFG channel when forming
-    static bool     AnnounceGeneralChat = true;  // ...and in their current zone General channel
-    static bool     AnnounceTradeChat = false;  // ...and Trade (city only); off to avoid spam
-    static bool     AllowPlayerJoin = true;   // real players may .dngsim join a forming run
-
-    // ---- city staging (populate cities with LFG groups) ----
-    static bool     StageInCity = true;   // all-bot 5-mans loiter in a city, advertising, before entering
-    static uint32   StageSeconds = 40;     // how long they hang out in the city first
-
-    // ---- data ----
-    struct DungeonTemplate
-    {
-        uint32 id = 0;
-        std::string name;
-        uint32 mapId = 0;          // the instance map the party clears
-        uint8 minLevel = 0;
-        uint8 maxLevel = 0;
-        uint8 groupSize = 5;
-        float ex = 0.f, ey = 0.f, ez = 0.f, eo = 0.f;  // outdoor entrance (fallback only)
-    };
-
-    enum RunState : uint8
-    {
-        RUN_ENTERING = 0,
-        RUN_CLEARING = 1,
-        RUN_RETURNING = 2,
-        RUN_SIMMING = 3,  // offscreen raid progression (no teleport / no dungeon clear)
-        RUN_STAGING = 4   // all-bot 5-man loitering in a city, advertising LFG, before it heads in
-    };
-
-    enum RunMode : uint8
-    {
-        RUN_MODE_REAL = 0,  // 5-man: real party, teleport in, driven by dungeon clear
-        RUN_MODE_SIM = 1   // raid: abstract offscreen run, timed, then tier award
-    };
-
-    struct Run
-    {
-        uint64 id = 0;
-        uint32 dungeonId = 0;
-        std::string name;
-        uint32 mapId = 0;
-        float sx = 0.f, sy = 0.f, sz = 0.f, so = 0.f;  // instance-start landing
-        ObjectGuid leaderGuid;
-        std::vector<ObjectGuid> members;
-        uint8 state = RUN_ENTERING;
-        uint8 mode = RUN_MODE_REAL;
-        uint32 guildId = 0;      // non-zero if this is a guild run
-        uint32 stateMs = 0;
-        uint32 totalMs = 0;
-        bool clearStarted = false;
-        bool midAnnounced = false;   // re-advertised once mid-staging
-
-        // ---- monitoring (read by `.dngsim status <id>`; never changes behaviour) ----
-        DsimMon::Timeline timeline;   // notable events, oldest dropped
-        uint32 sampleMs = 0;          // time since the last dungeon-clear sample
-        float anchorX = 0.f, anchorY = 0.f, anchorZ = 0.f;   // where the leader last counted as progress
-        uint32 anchorMap = 0;
-        bool anchorSet = false;
-        uint32 leaderGoneMs = 0;      // how long the leader has been missing from the world
-        uint32 leaderLastMap = 0;     // where the leader was last seen in the world
-        bool leaderLastDead = false;
-        uint64 progressMs = 0;        // time since the clear started or the last boss died
-        bool clearActive = true;      // last IsClearActive answer (refreshed with each sample)
-        std::string lastClearCategory;
-        uint32 bossesKilled = 0;      // last sampled boss progress
-        uint32 bossesTotal = 0;
-        bool bossBaselineSet = false; // the first sample is a baseline, not a kill
-        std::string outcome;          // set when the run ends
-    };
-
     static std::vector<Run> g_runs;
-
-    // One bot as shown by the monitoring commands.
-    struct BotLine
-    {
-        ObjectGuid guid;
-        std::string name;
-        uint8 level = 0;
-        uint8 classId = 0;
-        uint8 role = 0;        // 1 tank, 2 healer, 3 dps, 0 unknown
-        bool online = false;
-        bool alive = false;
-        uint32 hpPct = 0;
-        std::string place;     // map name, when online
-        bool rewarded = false; // guild missions only
-    };
 
     // A run that has ended, kept (with its bots as they were) so it can still be inspected.
     struct FinishedRun
@@ -245,37 +104,6 @@ namespace PBDSim
 
     // Monitoring primitives, declared early because run creation already records events.
     static constexpr uint32 ClearSampleMs = 2000;   // how often a clearing run is sampled
-
-    static void Note(Run& run, std::string text)
-    {
-        run.timeline.Push(run.totalMs / IN_MILLISECONDS, std::move(text));
-    }
-
-    // Moves a run to the return phase and records why (the first reason wins).
-    static void EndRun(Run& run, std::string outcome)
-    {
-        if (run.outcome.empty())
-            run.outcome = std::move(outcome);
-        Note(run, "Run ending: " + run.outcome);
-        run.state = RUN_RETURNING;
-        run.stateMs = 0;
-    }
-
-    // Real players and self-bots are human; every other character in a run is a bot.
-    static bool IsHumanPlayer(Player* p)
-    {
-        return p && (!GET_PLAYERBOT_AI(p) || IsSelfBot(p));
-    }
-
-    // Runs `fn` for every player in the world while holding the player-map read lock.
-    template <typename Fn>
-    static void ForEachOnlinePlayer(Fn&& fn)
-    {
-        std::shared_lock<std::shared_mutex> lock(*HashMapHolder<Player>::GetLock());
-        for (auto const& pair : ObjectAccessor::GetPlayers())
-            if (Player* p = pair.second)
-                fn(p);
-    }
 
     // ---- crash-safety journal (table playerbot_dungeon_sim_active_bot, see README "Safety") ----
     struct JournalEntry
@@ -329,34 +157,9 @@ namespace PBDSim
     }
     static std::unordered_set<uint32> g_prefixedBotAccounts;
 
-    struct GuildMission
-    {
-        uint64 id = 0;
-        uint32 ownerGuid = 0;
-        uint32 guildId = 0;
-        uint32 dungeonId = 0;
-        std::string dungeonName;
-        uint32 startedAt = 0;
-        uint32 endsAt = 0;
-        std::vector<uint32> members;
-        std::unordered_set<uint32> rewarded;
-        std::unordered_map<uint32, uint8> roles;   // 1 tank, 2 healer, 3 dps (persisted with the member)
-    };
-
     static std::vector<GuildMission> g_guildMissions;
     static bool g_guildMissionsLoaded = false;
     static uint32 g_missionSerial = 1;
-
-    // A live online candidate, classified by its REAL playerbots role.
-    struct Cand
-    {
-        Player* player = nullptr;
-        ObjectGuid guid;
-        uint8 level = 0;
-        uint8 team = 0;     // TeamId
-        bool tank = false;
-        bool heal = false;
-    };
 
     // ----------------------------------------------------------------- helpers
     static bool InAnyRun(ObjectGuid guid)
@@ -412,9 +215,9 @@ namespace PBDSim
             PlayerbotAI* ai = GET_PLAYERBOT_AI(p);
             if (!ai || IsSelfBot(p))
                 return;
-            if (OnlyRandomBots && !sRandomPlayerbotMgr.IsRandomBot(p))
+            if (Cfg().OnlyRandomBots && !sRandomPlayerbotMgr.IsRandomBot(p))
                 return;
-            if (p->GetLevel() < MinBotLevel || !IsBotFree(p))
+            if (p->GetLevel() < Cfg().MinBotLevel || !IsBotFree(p))
                 return;
 
             Cand c;
@@ -443,13 +246,13 @@ namespace PBDSim
     // Returns false when the gate is inactive (policy 0, IP absent or disabled).
     static bool ReferenceProgression(uint8& state)
     {
-        if (ProgressionPolicy == 0 || !PbDsimIp::IsEnabled())
+        if (Cfg().ProgressionPolicy == 0 || !PbDsimIp::IsEnabled())
             return false;
 
         int value;
-        if (ProgressionPolicy == 2)
+        if (Cfg().ProgressionPolicy == 2)
         {
-            value = int(ProgressionFixedState);
+            value = int(Cfg().ProgressionFixedState);
         }
         else
         {
@@ -461,7 +264,7 @@ namespace PBDSim
             });
             if (best >= 0)
                 g_lastHumanState = best;
-            value = g_lastHumanState >= 0 ? g_lastHumanState : int(ProgressionOfflineState);
+            value = g_lastHumanState >= 0 ? g_lastHumanState : int(Cfg().ProgressionOfflineState);
         }
 
         if (PbDsimIp::Limit() > 0)
@@ -512,6 +315,12 @@ namespace PBDSim
     };
     static std::vector<TemplateRow> g_templates;
     static bool g_templatesLoaded = false;
+
+    void InvalidateContentCaches()
+    {
+        g_gateLoaded = false;
+        g_templatesLoaded = false;
+    }
 
     static void EnsureTemplatesLoaded()
     {
@@ -593,16 +402,6 @@ namespace PBDSim
         y = f[1].Get<float>();
         z = f[2].Get<float>();
         o = f[3].Get<float>();
-    }
-
-    static bool OnInstanceMap(Player* p, uint32 mapId)
-    {
-        return p && p->GetMapId() == mapId && p->GetMap() && p->GetMap()->IsDungeon();
-    }
-
-    static bool SameInstance(Player* m, Player* leader)
-    {
-        return m->GetMapId() == leader->GetMapId() && m->GetInstanceId() == leader->GetInstanceId();
     }
 
     // True while the dungeon-clear run is still active. StartAutonomousClear
@@ -691,7 +490,7 @@ namespace PBDSim
     {
         Progression p = LoadProgression(guidLow, botLevel);
         ++p.clearsInTier;
-        if (p.clearsInTier >= ClearsToAdvanceTier)
+        if (p.clearsInTier >= Cfg().ClearsToAdvanceTier)
         {
             // Each expansion is its own endgame. Do not compare against the
             // server's global max level here: on a Wrath core that would strand
@@ -706,7 +505,7 @@ namespace PBDSim
             }
             else
             {
-                p.clearsInTier = ClearsToAdvanceTier;  // hold at the gate until capped
+                p.clearsInTier = Cfg().ClearsToAdvanceTier;  // hold at the gate until capped
             }
         }
         SaveProgression(guidLow, p);
@@ -840,7 +639,7 @@ namespace PBDSim
         if (soulbound)
             item->SetBinding(true);
         bot->SendNewItem(item, 1, true, false);
-        if (AwardEquip)
+        if (Cfg().AwardEquip)
         {
             uint16 eDest = 0;
             if (bot->CanEquipItem(NULL_SLOT, eDest, item, false) == EQUIP_ERR_OK)
@@ -867,7 +666,7 @@ namespace PBDSim
     {
         if (!bot || !GET_PLAYERBOT_AI(bot) || IsSelfBot(bot))
             return false;
-        return !AwardPrefixedBotsOnly || IsPrefixedBotAccount(bot);
+        return !Cfg().AwardPrefixedBotsOnly || IsPrefixedBotAccount(bot);
     }
 
     // True when a real/player-owned account character is participating in this
@@ -881,7 +680,7 @@ namespace PBDSim
         for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
         {
             Player* member = ref->GetSource();
-            if (!member || !member->IsInWorld() || !member->IsWithinDistInMap(creature, PersonalLootRange))
+            if (!member || !member->IsInWorld() || !member->IsWithinDistInMap(creature, Cfg().PersonalLootRange))
                 continue;
             if (!IsPrefixedBotAccount(member))
                 return true;
@@ -933,7 +732,7 @@ namespace PBDSim
         }
 
         uint32 awarded = 0;
-        while (!upgrades.empty() && awarded < PersonalLootItemsPerKill)
+        while (!upgrades.empty() && awarded < Cfg().PersonalLootItemsPerKill)
         {
             size_t const pick = urand(0, uint32(upgrades.size() - 1));
             uint32 const itemId = upgrades[pick];
@@ -950,7 +749,7 @@ namespace PBDSim
 
     static void AwardGroupPersonalLoot(Player* creditedPlayer, Creature* creature)
     {
-        if (!PersonalLootEnabled || !creditedPlayer || !creature)
+        if (!Cfg().PersonalLootEnabled || !creditedPlayer || !creature)
             return;
 
         Group* group = creditedPlayer->GetGroup();
@@ -962,7 +761,7 @@ namespace PBDSim
             Player* member = ref->GetSource();
             if (!member || !member->IsInWorld())
                 continue;
-            if (!member->IsWithinDistInMap(creature, PersonalLootRange))
+            if (!member->IsWithinDistInMap(creature, Cfg().PersonalLootRange))
                 continue;
             AwardPersonalCreatureLoot(member, creature, group);
         }
@@ -992,16 +791,16 @@ namespace PBDSim
     // across the population, over many raid clears — never to a leveling bot.
     static uint32 RollLegendary(Player* bot)
     {
-        if (!LegendaryChance || !bot)
+        if (!Cfg().LegendaryChance || !bot)
             return 0;
         Progression const prog = LoadProgression(bot->GetGUID().GetCounter(), bot->GetLevel());
         if (bot->GetLevel() < prog.levelCap)                         // expansion-cap gate
             return 0;
-        if (prog.tier < LegendaryMinTier)                            // raid-progression gate
+        if (prog.tier < Cfg().LegendaryMinTier)                            // raid-progression gate
             return 0;
-        if (AverageEquipItemLevel(bot) < LegendaryMinItemLevel)      // gear gate
+        if (AverageEquipItemLevel(bot) < Cfg().LegendaryMinItemLevel)      // gear gate
             return 0;
-        if (urand(1, LegendaryChance) != 1)                         // the slow roll
+        if (urand(1, Cfg().LegendaryChance) != 1)                         // the slow roll
             return 0;
 
         uint8 const cap = CapForLevel(bot->GetLevel());
@@ -1019,7 +818,7 @@ namespace PBDSim
     // few slot upgrades, plus gold, a tiny legendary roll, and a tier credit.
     static void AwardRun(Run const& run)
     {
-        if (!AwardEnabled)
+        if (!Cfg().AwardEnabled)
             return;
 
         std::vector<uint32> bosses = LoadDungeonBossEntries(run.dungeonId);
@@ -1042,7 +841,7 @@ namespace PBDSim
 
             // Award up to N best distinct upgrades from this dungeon's drops.
             std::unordered_set<uint32> awarded;
-            for (uint32 n = 0; n < AwardItemsPerRun; ++n)
+            for (uint32 n = 0; n < Cfg().AwardItemsPerRun; ++n)
             {
                 ItemTemplate const* best = nullptr;
                 for (uint32 id : pool)
@@ -1064,8 +863,8 @@ namespace PBDSim
             if (uint32 lego = RollLegendary(m))
                 GiveItem(m, lego);
 
-            if (AwardGoldCopper)
-                m->ModifyMoney(int32(AwardGoldCopper));
+            if (Cfg().AwardGoldCopper)
+                m->ModifyMoney(int32(Cfg().AwardGoldCopper));
 
             AdvanceProgression(m->GetGUID().GetCounter(), m->GetLevel());
         }
@@ -1090,7 +889,7 @@ namespace PBDSim
 
         uint32 awarded = 0;
         std::unordered_set<uint32> used;
-        while (awarded < GuildMissionItemsPerBot)
+        while (awarded < Cfg().GuildMissionItemsPerBot)
         {
             std::vector<uint32> upgrades;
             for (uint32 itemId : pool)
@@ -1109,8 +908,8 @@ namespace PBDSim
                 ++awarded;
         }
 
-        if (AwardGoldCopper)
-            bot->ModifyMoney(int32(AwardGoldCopper));
+        if (Cfg().AwardGoldCopper)
+            bot->ModifyMoney(int32(Cfg().AwardGoldCopper));
         AdvanceProgression(bot->GetGUID().GetCounter(), bot->GetLevel());
         LOG_INFO("module", "[DungeonSim] Guild mission #{}: {} returned from {} with {} upgrade(s).",
             mission.id, bot->GetName(), mission.dungeonName, awarded);
@@ -1213,7 +1012,7 @@ namespace PBDSim
             // Bots that never came back online (deleted characters, accounts gone) would keep the
             // mission and their reservation forever. After MissionExpireDays, release them unpaid.
             if (mission.rewarded.size() < mission.members.size() &&
-                DsimRobust::MissionExpired(mission.endsAt, now, MissionExpireDays))
+                DsimRobust::MissionExpired(mission.endsAt, now, Cfg().MissionExpireDays))
             {
                 uint32 dropped = 0;
                 for (uint32 guid : mission.members)
@@ -1226,7 +1025,7 @@ namespace PBDSim
                     ++dropped;
                 }
                 LOG_WARN("module", "[DungeonSim] Guild mission #{} expired after {} days; {} bot(s) never collected.",
-                    mission.id, MissionExpireDays, dropped);
+                    mission.id, Cfg().MissionExpireDays, dropped);
             }
             if (mission.rewarded.size() == mission.members.size())
                 SaveGuildMission(mission, 1);
@@ -1250,7 +1049,7 @@ namespace PBDSim
 
     static bool StartGuildMission(Player* owner, uint32 dungeonId, GuildMission& created, std::string& error)
     {
-        if (!GuildMissionsEnabled)
+        if (!Cfg().GuildMissionsEnabled)
         {
             error = "Guild missions are disabled.";
             return false;
@@ -1327,7 +1126,7 @@ namespace PBDSim
         created.dungeonId = dungeon.id;
         created.dungeonName = dungeon.name;
         created.startedAt = now;
-        created.endsAt = now + urand(GuildMissionMinSeconds, GuildMissionMaxSeconds);
+        created.endsAt = now + urand(Cfg().GuildMissionMinSeconds, Cfg().GuildMissionMaxSeconds);
         SaveGuildMission(created, 0);
         for (Cand* c : party)
         {
@@ -1356,20 +1155,6 @@ namespace PBDSim
             BotActivity::Release(g.GetCounter());
     }
 
-    // Sends a bot to its hearthstone location (its homebind, no cast, no cooldown). A bot without a
-    // usable homebind, or one the core refuses to move there, goes to its faction capital instead.
-    static void SendHome(Player* bot)
-    {
-        if (DsimRobust::HomebindUsable(bot->m_homebindX, bot->m_homebindY, bot->m_homebindZ) &&
-            bot->TeleportTo(bot->m_homebindMapId, bot->m_homebindX, bot->m_homebindY, bot->m_homebindZ,
-                bot->GetOrientation()))
-            return;
-        if (bot->GetTeamId() == TEAM_ALLIANCE)
-            bot->TeleportTo(0, -8833.38f, 628.62f, 94.00f, 0.50f);   // Stormwind
-        else
-            bot->TeleportTo(1, 1568.00f, -4400.00f, 8.40f, 4.00f);   // Orgrimmar
-    }
-
     static void ReturnAndDisband(Run& run)
     {
         ReleaseRunBots(run);   // free these bots for other activities (incl. world PvP)
@@ -1381,7 +1166,7 @@ namespace PBDSim
                 continue;
             if (!group && m->GetGroup())
                 group = m->GetGroup();
-            if (ReturnToCityOnEnd && run.mode == RUN_MODE_REAL && m->IsInWorld() && !m->IsBeingTeleported())
+            if (Cfg().ReturnToCityOnEnd && run.mode == RUN_MODE_REAL && m->IsInWorld() && !m->IsBeingTeleported())
             {
                 SendHome(m);   // hearthstone location first, faction capital as the fallback
             }
@@ -1479,7 +1264,7 @@ namespace PBDSim
         size_t const idx = prog.tier < ladder.size() ? size_t(prog.tier) : ladder.size() - 1;
         ContentStage stage = ladder[idx];
 
-        if (stage.isRaid && stage.attuneQuest && RequireRealAttunement &&
+        if (stage.isRaid && stage.attuneQuest && Cfg().RequireRealAttunement &&
             !tank->GetQuestRewardStatus(stage.attuneQuest))
             stage = ladder.front();   // not attuned -> keep running dungeons
 
@@ -1625,7 +1410,7 @@ namespace PBDSim
 
     static void AnnounceLfg(Player* leader, std::string const& content, bool guildRun, uint32 have, uint32 need)
     {
-        if (!AnnounceLfgChat || !leader)
+        if (!Cfg().AnnounceLfgChat || !leader)
             return;
         std::string msg;
         if (guildRun)
@@ -1639,9 +1424,9 @@ namespace PBDSim
         // and the bot's zone General when enabled. Uses the membership the bot got
         // at login and bypasses the broken zone filter, so these actually post.
         SayInChannel(leader, ChatChannelId::LOOKING_FOR_GROUP, msg);
-        if (AnnounceGeneralChat)
+        if (Cfg().AnnounceGeneralChat)
             SayInChannel(leader, ChatChannelId::GENERAL, msg);
-        if (AnnounceTradeChat)
+        if (Cfg().AnnounceTradeChat)
             SayInChannel(leader, ChatChannelId::TRADE, msg);
     }
 
@@ -1653,7 +1438,7 @@ namespace PBDSim
         {
             if (&c == tank || c.team != tank->team)
                 continue;
-            if (uint32(std::abs(int(c.level) - int(tank->level))) > LevelBandWidth)
+            if (uint32(std::abs(int(c.level) - int(tank->level))) > Cfg().LevelBandWidth)
                 continue;
             pool.push_back(&c);
         }
@@ -1707,7 +1492,7 @@ namespace PBDSim
                 run.members.push_back(c->player->GetGUID());
         }
 
-        if (run.members.size() < MinGroupSize)
+        if (run.members.size() < Cfg().MinGroupSize)
         {
             group->Disband();
             return false;
@@ -1720,7 +1505,7 @@ namespace PBDSim
         // LFG), so cities look populated. Player-led groups skip staging and go
         // straight in. Falls back to ENTERING if no city stage points loaded.
         bool const botOnly = !RunHasRealPlayer(run);
-        if (StageInCity && botOnly && StageGroupInCity(run, leader->GetTeamId()))
+        if (Cfg().StageInCity && botOnly && StageGroupInCity(run, leader->GetTeamId()))
             run.state = RUN_STAGING;
         else
             run.state = RUN_ENTERING;
@@ -1776,7 +1561,7 @@ namespace PBDSim
         if (sWorld->IsShuttingDown())
             return false;   // never start a dungeon run while the server is about to stop
 
-        if (StageInCity && !g_citiesLoaded)
+        if (Cfg().StageInCity && !g_citiesLoaded)
             LoadCities();   // DB is available by the time runs start forming
 
         std::vector<Cand> cands;
@@ -1807,7 +1592,7 @@ namespace PBDSim
             // Raids and oversized pre-raid instances (notably 10-player UBRS)
             // run in sim: gather what of the "guild" is online, down to
             // MinGroupSize. No teleport, so a partial roster is fine.
-            if (chosen.size() < MinGroupSize)
+            if (chosen.size() < Cfg().MinGroupSize)
                 return false;
             return FormSimRun(chosen, content);
         }
@@ -2089,7 +1874,7 @@ namespace PBDSim
             Field* f = rows->Fetch();
             uint32 const guid = f[0].Get<uint32>();
             JournalEntry entry{ f[1].Get<uint32>(), f[2].Get<uint32>(), f[3].Get<uint32>() };
-            if (DsimSafety::JournalEntryExpired(entry.startedAt, now, RecoveryMaxAgeDays))
+            if (DsimSafety::JournalEntryExpired(entry.startedAt, now, Cfg().RecoveryMaxAgeDays))
                 expired.push_back(guid);
             else
                 g_journal[guid] = entry;
@@ -2328,12 +2113,12 @@ namespace PBDSim
         {
             // Loiter in the city, advertising, then head to the dungeon. One
             // extra LFG shout partway through so passers-by see them looking.
-            if (!run.midAnnounced && run.stateMs > (StageSeconds / 2) * IN_MILLISECONDS)
+            if (!run.midAnnounced && run.stateMs > (Cfg().StageSeconds / 2) * IN_MILLISECONDS)
             {
                 AnnounceLfg(leader, run.name, run.guildId != 0, uint32(run.members.size()), 5);
                 run.midAnnounced = true;
             }
-            if (run.stateMs > StageSeconds * IN_MILLISECONDS)
+            if (run.stateMs > Cfg().StageSeconds * IN_MILLISECONDS)
             {
                 Note(run, "Staging done, heading to the dungeon");
                 run.state = RUN_ENTERING;
@@ -2368,8 +2153,8 @@ namespace PBDSim
                         continue;
                     if (OnInstanceMap(m, run.mapId) && SameInstance(m, leader))
                         continue;
-                    float const ox = run.sx + frand(-EntranceSpread, EntranceSpread);
-                    float const oy = run.sy + frand(-EntranceSpread, EntranceSpread);
+                    float const ox = run.sx + frand(-Cfg().EntranceSpread, Cfg().EntranceSpread);
+                    float const oy = run.sy + frand(-Cfg().EntranceSpread, Cfg().EntranceSpread);
                     m->TeleportTo(run.mapId, ox, oy, run.sz, run.so);
                 }
             }
@@ -2378,7 +2163,7 @@ namespace PBDSim
             uint32 const present = CountLivingMembers(run, leader, insideAlive);
 
             bool const everyoneIn = present > 0 && insideAlive >= present;
-            bool const timedOut = run.stateMs > EnterTimeoutSeconds * IN_MILLISECONDS;
+            bool const timedOut = run.stateMs > Cfg().EnterTimeoutSeconds * IN_MILLISECONDS;
 
             // The leader must be FULLY settled on the instance before we hand
             // off to the dungeon-clear driver. OnInstanceMap can already be
@@ -2390,7 +2175,7 @@ namespace PBDSim
             bool const leaderReady =
                 leader && leader->IsInWorld() && !leader->IsBeingTeleported();
 
-            if (leaderReady && (everyoneIn || (timedOut && insideAlive >= MinGroupSize)))
+            if (leaderReady && (everyoneIn || (timedOut && insideAlive >= Cfg().MinGroupSize)))
             {
                 if (DungeonClearControl::StartAutonomousClear(leader))
                 {
@@ -2431,7 +2216,7 @@ namespace PBDSim
             }
             run.progressMs += diff;
             bool const active = run.clearActive;
-            bool const timedOut = run.stateMs > MaxRunMinutes * MINUTE * IN_MILLISECONDS;
+            bool const timedOut = run.stateMs > Cfg().MaxRunMinutes * MINUTE * IN_MILLISECONDS;
 
             // Broken-run checks (only while the clear is otherwise healthy). Both end the run through
             // the normal path, so bots are recalled and the run is archived with the reason.
@@ -2444,7 +2229,7 @@ namespace PBDSim
                     if (m && m->IsInWorld())
                         ++online;
                 }
-                if (DsimRobust::MembersLost(online, MinGroupSize))
+                if (DsimRobust::MembersLost(online, Cfg().MinGroupSize))
                 {
                     LOG_WARN("module", "[DungeonSim] Run #{} {}: only {} member(s) left online; ending it.",
                         run.id, run.name, online);
@@ -2452,12 +2237,12 @@ namespace PBDSim
                     EndRun(run, "Members lost (" + std::to_string(online) + " online)");
                     break;
                 }
-                if (DsimRobust::ClearStalled(run.progressMs, StallMinutes))
+                if (DsimRobust::ClearStalled(run.progressMs, Cfg().StallMinutes))
                 {
                     LOG_WARN("module", "[DungeonSim] Run #{} {}: no boss killed and no movement for {} min; ending it.",
-                        run.id, run.name, StallMinutes);
+                        run.id, run.name, Cfg().StallMinutes);
                     Note(run, "No rewards: the run failed");
-                    EndRun(run, "Stalled (no progress for " + std::to_string(StallMinutes) + " min)");
+                    EndRun(run, "Stalled (no progress for " + std::to_string(Cfg().StallMinutes) + " min)");
                     break;
                 }
             }
@@ -2484,7 +2269,7 @@ namespace PBDSim
         {
             // Offscreen raid progression: no teleport, no dungeon clear. After
             // the sim duration, award the raid's real boss loot + tier credit.
-            if (run.stateMs > SimDurationMinutes * MINUTE * IN_MILLISECONDS)
+            if (run.stateMs > Cfg().SimDurationMinutes * MINUTE * IN_MILLISECONDS)
             {
                 AwardRun(run);
                 LOG_INFO("module", "[DungeonSim] Sim raid #{} {} completed; awarded.",
@@ -2512,7 +2297,7 @@ namespace PBDSim
             [](Run const& r) { return r.id == 0; }), g_runs.end());
     }
 
-    static void LoadPrefixedBotAccounts()
+    void LoadPrefixedBotAccounts()
     {
         g_prefixedBotAccounts.clear();
         // mod-playerbots master names this key Playerbots.RandomBotAccountPrefix; older
@@ -2543,116 +2328,6 @@ namespace PBDSim
             g_prefixedBotAccounts.size(), prefix);
     }
 
-    // Keeps every numeric option inside a range the module can work with, and says so in the log
-    // instead of silently misbehaving (a TickSeconds of 0 would retry formation on every world tick).
-    template <typename T>
-    static void Bound(char const* key, T& value, T lo, T hi)
-    {
-        auto const r = DsimRobust::ClampToRange<T>(value, lo, hi);
-        if (!r.changed)
-            return;
-        LOG_WARN("module", "[DungeonSim] PlayerbotDungeonSim.{} = {} is outside {}..{}; using {}.",
-            key, value, lo, hi, r.value);
-        value = r.value;
-    }
-
-    static void ValidateConfig()
-    {
-        Bound("TickSeconds", TickSeconds, 5u, 3600u);
-        Bound("MaxConcurrentRuns", MaxConcurrentRuns, 1u, 20u);
-        Bound("MinBotLevel", MinBotLevel, 1u, 80u);
-        Bound("LevelBandWidth", LevelBandWidth, 0u, 80u);
-        Bound("MinGroupSize", MinGroupSize, 2u, 40u);
-        Bound("EntranceSpread", EntranceSpread, 0.0f, 30.0f);
-        Bound("EnterTimeoutSeconds", EnterTimeoutSeconds, 10u, 600u);
-        Bound("MaxRunMinutes", MaxRunMinutes, 5u, 240u);
-        Bound("StartupDelaySeconds", StartupDelaySeconds, 0u, 3600u);
-        Bound("StageSeconds", StageSeconds, 0u, 600u);
-        Bound("SimDurationMinutes", SimDurationMinutes, 1u, 600u);
-        Bound("ClearsToAdvanceTier", ClearsToAdvanceTier, 1u, 1000u);
-        Bound("AwardItemsPerRun", AwardItemsPerRun, 0u, 10u);
-        Bound("GuildMissions.ItemsPerBot", GuildMissionItemsPerBot, 0u, 10u);
-        Bound("PersonalLoot.ItemsPerKill", PersonalLootItemsPerKill, 0u, 10u);
-        Bound("PersonalLoot.Range", PersonalLootRange, 10.0f, 500.0f);
-        Bound("Safety.ShutdownRecallSeconds", ShutdownRecallSeconds, 0u, 3600u);
-        Bound("Safety.StallMinutes", StallMinutes, 0u, 240u);
-        Bound("Safety.Recovery.StrayWindowMinutes", StrayWindowMinutes, 1u, 120u);
-        Bound("GuildMissions.ExpireDays", MissionExpireDays, 0u, 365u);
-        // A stall limit longer than the run cap could never fire.
-        if (StallMinutes > MaxRunMinutes)
-            StallMinutes = MaxRunMinutes;
-        if (GuildMissionMaxSeconds < GuildMissionMinSeconds)
-            GuildMissionMaxSeconds = GuildMissionMinSeconds;
-    }
-
-    static void LoadConfig()
-    {
-        Enable = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.Enable", true);
-        OnlyRandomBots = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.OnlyRandomBots", true);
-        TickSeconds = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.TickSeconds", 30);
-        MaxConcurrentRuns = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.MaxConcurrentRuns", 3);
-        MinBotLevel = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.MinBotLevel", 15);
-        LevelBandWidth = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.LevelBandWidth", 4);
-        MinGroupSize = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.MinGroupSize", 3);
-        EntranceSpread = float(sConfigMgr->GetOption<float>("PlayerbotDungeonSim.EntranceSpread", 4.0f));
-        EnterTimeoutSeconds = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.EnterTimeoutSeconds", 60);
-        MaxRunMinutes = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.MaxRunMinutes", 45);
-        StartupDelaySeconds = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.StartupDelaySeconds", 120);
-        ReturnToCityOnEnd = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.ReturnToCityOnEnd", true);
-
-        AwardEnabled = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.AwardEnabled", true);
-        AwardPrefixedBotsOnly = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.AwardPrefixedBotsOnly", true);
-        AwardItemsPerRun = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.AwardItemsPerRun", 1);
-        AwardEquip = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.AwardEquip", true);
-        AwardGoldCopper = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.AwardGoldCopper", 50000);
-        ClearsToAdvanceTier = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.ClearsToAdvanceTier", 8);
-        LegendaryChance = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.LegendaryChance", 2000);
-        LegendaryMinTier = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.LegendaryMinTier", 4);
-        LegendaryMinItemLevel = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.LegendaryMinItemLevel", 70);
-
-        PersonalLootEnabled = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.PersonalLoot.Enable", true);
-        // ItemsPerBoss is the legacy name of ItemsPerKill. It is only the default of the
-        // current key, so read it without the "missing property" log it would otherwise
-        // print on every load even when ItemsPerKill is set.
-        PersonalLootItemsPerKill = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.PersonalLoot.ItemsPerKill",
-            sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.PersonalLoot.ItemsPerBoss", 1, false));
-        PersonalLootRange = sConfigMgr->GetOption<float>("PlayerbotDungeonSim.PersonalLoot.Range", 200.0f);
-
-        LoadPrefixedBotAccounts();
-
-        GuildMissionsEnabled = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.GuildMissions.Enable", true);
-        GuildMissionMinSeconds = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.GuildMissions.MinSeconds", 120);
-        GuildMissionMaxSeconds = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.GuildMissions.MaxSeconds", 300);
-        GuildMissionItemsPerBot = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.GuildMissions.ItemsPerBot", 2);
-        if (GuildMissionMaxSeconds < GuildMissionMinSeconds)
-            GuildMissionMaxSeconds = GuildMissionMinSeconds;
-
-        SimDurationMinutes = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.SimDurationMinutes", 30);
-        RequireRealAttunement = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.RequireRealAttunement", false);
-        ProgressionPolicy = std::min<uint32>(2, sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.ProgressionPolicy", 1));
-        ProgressionFixedState = std::min<uint32>(18, sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.ProgressionFixedState", 0));
-        ProgressionOfflineState = std::min<uint32>(18, sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.ProgressionOfflineState", 0));
-        ShutdownRecallSeconds = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Safety.ShutdownRecallSeconds", 90);
-        RecoveryEnable = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.Safety.Recovery.Enable", true);
-        RecoveryIntervalSeconds = std::max<uint32>(5, sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Safety.Recovery.IntervalSeconds", 30));
-        RecoveryMaxAgeDays = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Safety.Recovery.MaxAgeDays", 7);
-        StrayBotsOnStartup = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.Safety.Recovery.StrayBotsOnStartup", true);
-        StrayWindowMinutes = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Safety.Recovery.StrayWindowMinutes", 10);
-        StallMinutes = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Safety.StallMinutes", 20);
-        MissionExpireDays = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.GuildMissions.ExpireDays", 7);
-        g_gateLoaded = false;        // re-read the gate table on the next pick (`.reload config`)
-        g_templatesLoaded = false;   // ... and the template table
-        if (ProgressionPolicy != 0 && !PbDsimIp::IsCompiledIn())
-            LOG_WARN("module", "[DungeonSim] ProgressionPolicy is set but mod-individual-progression is not built in; gate disabled.");
-        AnnounceLfgChat = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.AnnounceLfgChat", true);
-        AnnounceGeneralChat = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.AnnounceGeneralChat", true);
-        AnnounceTradeChat = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.AnnounceTradeChat", false);
-        AllowPlayerJoin = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.AllowPlayerJoin", true);
-        StageInCity = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.StageInCity", true);
-        StageSeconds = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.StageSeconds", 40);
-
-        ValidateConfig();
-    }
 }
 
 // ============================================================== world script
@@ -2666,7 +2341,7 @@ public:
         PBDSim::LoadConfig();
         _startupMs = 0;
         _formMs = 0;
-        if (PBDSim::Enable)
+        if (PBDSim::Cfg().Enable)
             LOG_INFO("module", "[DungeonSim] Autonomous mode enabled (handoff to mod-dungeon-clear). "
                 "Requires DungeonClear.AllowAutonomousBotRuns = 1.");
     }
@@ -2674,7 +2349,7 @@ public:
     void OnUpdate(uint32 diff) override
     {
         using namespace PBDSim;
-        if (GuildMissionsEnabled)
+        if (Cfg().GuildMissionsEnabled)
         {
             LoadGuildMissions();
             _missionMs += diff;
@@ -2686,13 +2361,13 @@ public:
         }
         // Recovery runs even when the module is disabled: bots left in a dungeon by an earlier
         // session must still be brought out.
-        uint64 const strayWindowMs = uint64(StrayWindowMinutes) * 60u * 1000u;
+        uint64 const strayWindowMs = uint64(Cfg().StrayWindowMinutes) * 60u * 1000u;
         if (_sinceStartMs < strayWindowMs)
             _sinceStartMs += diff;
-        if (RecoveryEnable)
+        if (Cfg().RecoveryEnable)
         {
             _recoveryMs += diff;
-            if (_recoveryMs >= RecoveryIntervalSeconds * IN_MILLISECONDS)
+            if (_recoveryMs >= Cfg().RecoveryIntervalSeconds * IN_MILLISECONDS)
             {
                 _recoveryMs = 0;
                 RecoveryReport const report = RecoverOrphans(false);
@@ -2701,13 +2376,13 @@ public:
                         report.evacuated);
                 // Right after a start no run of ours exists yet, so a bot alone in a dungeon cannot
                 // belong to one. Bots log in over several minutes, hence a window and not one pass.
-                if (StrayBotsOnStartup && _sinceStartMs < strayWindowMs)
+                if (Cfg().StrayBotsOnStartup && _sinceStartMs < strayWindowMs)
                     if (uint32 const n = SweepStrays(false, nullptr))
                         LOG_WARN("module", "[DungeonSim] Startup recovery: sent {} stray bot(s) home from dungeons.", n);
             }
         }
 
-        if (!Enable)
+        if (!Cfg().Enable)
         {
             // Disabled at runtime (for example `.reload config`). Runs already in flight must
             // still be wound down: returning here for good would leave their bots frozen inside
@@ -2722,14 +2397,14 @@ public:
             return;
         }
 
-        if (_startupMs < StartupDelaySeconds * IN_MILLISECONDS)
+        if (_startupMs < Cfg().StartupDelaySeconds * IN_MILLISECONDS)
         {
             _startupMs += diff;
             return;
         }
 
         if (DsimSafety::ShouldRecallForShutdown(
-                sWorld->IsShuttingDown(), sWorld->GetShutDownTimeLeft(), ShutdownRecallSeconds))
+                sWorld->IsShuttingDown(), sWorld->GetShutDownTimeLeft(), Cfg().ShutdownRecallSeconds))
             RecallRunsForShutdown();
 
         // Drive in-flight runs every tick for responsive entry/teardown.
@@ -2738,13 +2413,13 @@ public:
         // Throttle new-run formation (and hold it while the circuit breaker is open).
         g_formBreaker.Update(diff);
         _formMs += diff;
-        if (_formMs >= TickSeconds * IN_MILLISECONDS)
+        if (_formMs >= Cfg().TickSeconds * IN_MILLISECONDS)
         {
             _formMs = 0;
             if (g_formBreaker.IsOpen())
                 return;
             uint32 guard = 0;
-            while (g_runs.size() < MaxConcurrentRuns && guard++ < MaxConcurrentRuns)
+            while (g_runs.size() < Cfg().MaxConcurrentRuns && guard++ < Cfg().MaxConcurrentRuns)
             {
                 if (!TryFormRun())
                     break;
@@ -2965,7 +2640,7 @@ public:
                 handler->PSendSysMessage("  #{} {} - {} left - {} bots (guild {})", m.id, m.dungeonName,
                     DsimMon::FormatDuration(m.endsAt > now ? m.endsAt - now : 0), uint32(m.members.size()), m.guildId);
         }
-        if (RecoveryEnable && !g_journal.empty())
+        if (Cfg().RecoveryEnable && !g_journal.empty())
             handler->PSendSysMessage("Recovery journal: {} bot(s) tracked (see .dngsim cleanup).", uint32(g_journal.size()));
         handler->SendSysMessage("Use .dngsim status <id> for details.");
         return true;
@@ -3088,7 +2763,7 @@ public:
     static bool HandleJoin(ChatHandler* handler, Optional<std::string> param)
     {
         using namespace PBDSim;
-        if (!AllowPlayerJoin)
+        if (!Cfg().AllowPlayerJoin)
         {
             handler->SendSysMessage("DungeonSim: player join is disabled here.");
             return true;

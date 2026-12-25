@@ -1,0 +1,153 @@
+#ifndef MOD_PLAYERBOT_DUNGEON_SIM_TYPES_H
+#define MOD_PLAYERBOT_DUNGEON_SIM_TYPES_H
+
+// The data the module works on: dungeon templates, runs, guild missions and the bots in them.
+
+#include "Common.h"
+#include "Define.h"
+#include "ObjectGuid.h"
+
+#include "monitoring/DsimMonitorUtil.h"
+
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+class Player;
+
+namespace PBDSim
+{
+    // Group size of a normal 5-man dungeon.
+    constexpr uint8 DefaultGroupSize = 5;
+
+    // Role byte stored with a guild mission member and printed by the monitoring commands
+    // (and sent to the addon in GBM|MBOT). The values are persisted: never renumber them.
+    enum class BotRole : uint8
+    {
+        Unknown = 0,
+        Tank = 1,
+        Healer = 2,
+        Dps = 3
+    };
+
+    struct DungeonTemplate
+    {
+        uint32 id = 0;
+        std::string name;
+        uint32 mapId = 0;          // the instance map the party clears
+        uint8 minLevel = 0;
+        uint8 maxLevel = 0;
+        uint8 groupSize = DefaultGroupSize;
+        float ex = 0.f, ey = 0.f, ez = 0.f, eo = 0.f;  // outdoor entrance (fallback only)
+    };
+
+    enum RunState : uint8
+    {
+        RUN_ENTERING = 0,
+        RUN_CLEARING = 1,
+        RUN_RETURNING = 2,
+        RUN_SIMMING = 3,  // offscreen raid progression (no teleport / no dungeon clear)
+        RUN_STAGING = 4   // all-bot 5-man loitering in a city, advertising LFG, before it heads in
+    };
+
+    enum RunMode : uint8
+    {
+        RUN_MODE_REAL = 0,  // 5-man: real party, teleport in, driven by dungeon clear
+        RUN_MODE_SIM = 1   // raid: abstract offscreen run, timed, then tier award
+    };
+
+    struct Run
+    {
+        uint64 id = 0;
+        uint32 dungeonId = 0;
+        std::string name;
+        uint32 mapId = 0;
+        float sx = 0.f, sy = 0.f, sz = 0.f, so = 0.f;  // instance-start landing
+        ObjectGuid leaderGuid;
+        std::vector<ObjectGuid> members;
+        uint8 state = RUN_ENTERING;
+        uint8 mode = RUN_MODE_REAL;
+        uint32 guildId = 0;      // non-zero if this is a guild run
+        uint32 stateMs = 0;
+        uint32 totalMs = 0;
+        bool clearStarted = false;
+        bool midAnnounced = false;   // re-advertised once mid-staging
+
+        // ---- monitoring (read by `.dngsim status <id>`; never changes behaviour) ----
+        DsimMon::Timeline timeline;   // notable events, oldest dropped
+        uint32 sampleMs = 0;          // time since the last dungeon-clear sample
+        float anchorX = 0.f, anchorY = 0.f, anchorZ = 0.f;   // where the leader last counted as progress
+        uint32 anchorMap = 0;
+        bool anchorSet = false;
+        uint32 leaderGoneMs = 0;      // how long the leader has been missing from the world
+        uint32 leaderLastMap = 0;     // where the leader was last seen in the world
+        bool leaderLastDead = false;
+        uint64 progressMs = 0;        // time since the clear started or the last boss died
+        bool clearActive = true;      // last IsClearActive answer (refreshed with each sample)
+        std::string lastClearCategory;
+        uint32 bossesKilled = 0;      // last sampled boss progress
+        uint32 bossesTotal = 0;
+        bool bossBaselineSet = false; // the first sample is a baseline, not a kill
+        std::string outcome;          // set when the run ends
+    };
+
+    // Records a notable event in the run's timeline (shown by `.dngsim status <id>`).
+    inline void Note(Run& run, std::string text)
+    {
+        run.timeline.Push(run.totalMs / IN_MILLISECONDS, std::move(text));
+    }
+
+    // Moves a run to the return phase and records why (the first reason wins).
+    inline void EndRun(Run& run, std::string outcome)
+    {
+        if (run.outcome.empty())
+            run.outcome = std::move(outcome);
+        Note(run, "Run ending: " + run.outcome);
+        run.state = RUN_RETURNING;
+        run.stateMs = 0;
+    }
+
+    // One bot as shown by the monitoring commands.
+    struct BotLine
+    {
+        ObjectGuid guid;
+        std::string name;
+        uint8 level = 0;
+        uint8 classId = 0;
+        uint8 role = 0;        // a BotRole value
+        bool online = false;
+        bool alive = false;
+        uint32 hpPct = 0;
+        std::string place;     // map name, when online
+        bool rewarded = false; // guild missions only
+    };
+
+    struct GuildMission
+    {
+        uint64 id = 0;
+        uint32 ownerGuid = 0;
+        uint32 guildId = 0;
+        uint32 dungeonId = 0;
+        std::string dungeonName;
+        uint32 startedAt = 0;
+        uint32 endsAt = 0;
+        std::vector<uint32> members;
+        std::unordered_set<uint32> rewarded;
+        std::unordered_map<uint32, uint8> roles;   // a BotRole value per member (persisted with the member)
+    };
+
+    // A live online candidate, classified by its REAL playerbots role.
+    struct Cand
+    {
+        Player* player = nullptr;
+        ObjectGuid guid;
+        uint8 level = 0;
+        uint8 team = 0;     // TeamId
+        bool tank = false;
+        bool heal = false;
+    };
+}
+
+#endif
