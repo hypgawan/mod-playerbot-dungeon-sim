@@ -76,14 +76,6 @@ namespace PBDSim
             return false;
         }
 
-        bool IsInActiveRun(ObjectGuid guid)
-        {
-            for (Run const& run : Runs())
-                if (std::find(run.members.begin(), run.members.end(), guid) != run.members.end())
-                    return true;
-            return false;
-        }
-
         // A group with no human only exists because of a run, so it is dissolved with it.
         void DisbandBotOnlyGroup(Player* bot)
         {
@@ -101,7 +93,7 @@ namespace PBDSim
             {
                 if (!p->IsInWorld() || p->IsBeingTeleported() || IsHumanPlayer(p) || !p->GetMap() || !p->GetMap()->IsDungeon())
                     return;
-                if (g_journal.count(p->GetGUID().GetCounter()) || IsInActiveRun(p->GetGUID()))
+                if (g_journal.count(p->GetGUID().GetCounter()) || InAnyRun(p->GetGUID()))
                     return;
                 Group* group = p->GetGroup();
                 if (!group || !GroupHasHuman(group))
@@ -168,7 +160,7 @@ namespace PBDSim
             }
 
             RecoveryAction const action =
-                DsimSafety::DecideRecovery(IsInActiveRun(guid), reachable, inDungeon, inHumanGroup);
+                DsimSafety::DecideRecovery(InAnyRun(guid), reachable, inDungeon, inHumanGroup);
             if (action == RecoveryAction::KeepActive)
             {
                 ++report.active;

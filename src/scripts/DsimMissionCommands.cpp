@@ -12,6 +12,7 @@
 #include "Playerbots.h"
 #include "QueryResult.h"
 
+#include "common/DsimPlayerUtil.h"
 #include "content/DsimContent.h"
 #include "missions/DsimGuildMissions.h"
 #include "monitoring/DsimMonitor.h"
@@ -45,7 +46,7 @@ namespace PBDSim
             PlayerbotAI* ai = GET_PLAYERBOT_AI(bot);
             if (!ai || IsSelfBot(bot))
                 continue;
-            char const* role = PlayerbotAI::IsTank(bot) ? "tank" : PlayerbotAI::IsHeal(bot) ? "healer" : "dps";
+            char const* role = DsimMon::RoleName(uint8(RoleOf(bot)));
             bool const busy = !IsBotFree(bot) || BotInGuildMission(bot->GetGUID().GetCounter());
             handler->PSendSysMessage("GBM|ROSTER|{}|{}|{}|{}", bot->GetName(), uint32(bot->GetLevel()), role,
                 busy ? "busy" : "ready");

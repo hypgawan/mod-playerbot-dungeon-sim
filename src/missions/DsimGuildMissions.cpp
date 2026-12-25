@@ -12,6 +12,7 @@
 #include "Random.h"
 
 #include "common/DsimConfig.h"
+#include "common/DsimPlayerUtil.h"
 #include "common/DsimRobust.h"
 #include "compat/BotActivityRegistry.h"
 #include "content/DsimContent.h"
@@ -187,14 +188,7 @@ namespace PBDSim
                 continue;
             if (bot->GetLevel() < dungeon.minLevel || bot->GetLevel() > dungeon.maxLevel)
                 continue;
-            Cand c;
-            c.player = bot;
-            c.guid = bot->GetGUID();
-            c.level = bot->GetLevel();
-            c.team = uint8(bot->GetTeamId());
-            c.tank = PlayerbotAI::IsTank(bot);
-            c.heal = PlayerbotAI::IsHeal(bot);
-            eligible.push_back(c);
+            eligible.push_back(MakeCand(bot));
         }
         lock.unlock();
 
@@ -215,12 +209,12 @@ namespace PBDSim
         std::vector<Cand*> party = { tank, healer };
         for (Cand& c : eligible)
         {
-            if (party.size() >= 5)
+            if (party.size() >= DefaultGroupSize)
                 break;
             if (&c != tank && &c != healer)
                 party.push_back(&c);
         }
-        if (party.size() < 5)
+        if (party.size() < DefaultGroupSize)
         {
             error = "Need five idle eligible guild bots in the dungeon's level range.";
             return false;
@@ -238,7 +232,7 @@ namespace PBDSim
         for (Cand* c : party)
         {
             uint32 const guid = c->guid.GetCounter();
-            uint8 const role = c == tank ? 1 : c == healer ? 2 : 3;
+            uint8 const role = uint8(c == tank ? BotRole::Tank : c == healer ? BotRole::Healer : BotRole::Dps);
             created.members.push_back(guid);
             created.roles[guid] = role;
             SaveGuildMissionMember(created.id, guid, role, false);

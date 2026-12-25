@@ -41,14 +41,7 @@ namespace PBDSim
                 if (p->GetLevel() < Cfg().MinBotLevel || !IsBotFree(p))
                     return;
 
-                Cand c;
-                c.player = p;
-                c.guid = p->GetGUID();
-                c.level = p->GetLevel();
-                c.team = uint8(p->GetTeamId());
-                c.tank = PlayerbotAI::IsTank(p);
-                c.heal = PlayerbotAI::IsHeal(p);
-                out.push_back(c);
+                out.push_back(MakeCand(p));
             });
         }
 
@@ -137,7 +130,7 @@ namespace PBDSim
 
             ReserveRunBots(run);
             JournalAdd(run);
-            AnnounceLfg(leader, run.name, run.guildId != 0, uint32(run.members.size()), 5);
+            AnnounceLfg(leader, run.name, run.guildId != 0, uint32(run.members.size()), DefaultGroupSize);
             LOG_INFO("module", "[DungeonSim] Real run #{} {} (map {}) - {} bots{}{}.",
                 run.id, run.name, run.mapId, uint32(run.members.size()),
                 run.guildId ? " [guild]" : "", run.state == RUN_STAGING ? " [staging in city]" : "");
@@ -170,7 +163,7 @@ namespace PBDSim
             AddRun(run);
 
             ReserveRunBots(run);
-            AnnounceLfg(leader, run.name, run.guildId != 0, uint32(run.members.size()), 40);
+            AnnounceLfg(leader, run.name, run.guildId != 0, uint32(run.members.size()), RaidGroupSize);
             LOG_INFO("module", "[DungeonSim] Sim raid #{} {} - {} bots{}.",
                 run.id, run.name, uint32(run.members.size()), run.guildId ? " [guild]" : "");
             return true;
@@ -204,7 +197,7 @@ namespace PBDSim
         if (!SelectContentForBot(tank->player, content, isSim))
             return false;
 
-        uint8 need = content.groupSize ? content.groupSize : uint8(5);
+        uint8 const need = content.groupSize ? content.groupSize : DefaultGroupSize;
 
         std::vector<Cand*> chosen = BuildRoster(cands, tank, need);
 

@@ -21,6 +21,8 @@ namespace PBDSim
 {
     // Group size of a normal 5-man dungeon.
     constexpr uint8 DefaultGroupSize = 5;
+    // Roster size a raid sim advertises.
+    constexpr uint8 RaidGroupSize = 40;
 
     // Role byte stored with a guild mission member and printed by the monitoring commands
     // (and sent to the addon in GBM|MBOT). The values are persisted: never renumber them.

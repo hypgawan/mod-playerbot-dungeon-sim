@@ -6,6 +6,8 @@
 #include "Define.h"
 #include "ObjectAccessor.h"
 
+#include "common/DsimTypes.h"
+
 #include <mutex>
 #include <shared_mutex>
 
@@ -26,6 +28,12 @@ namespace PBDSim
             if (Player* p = pair.second)
                 fn(p);
     }
+
+    // The bot's REAL playerbots role (tank, else healer, else dps).
+    BotRole RoleOf(Player* p);
+
+    // `p` as a formation candidate.
+    Cand MakeCand(Player* p);
 
     // True when `p` is on `mapId` and that map is an instance.
     bool OnInstanceMap(Player* p, uint32 mapId);

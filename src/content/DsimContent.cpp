@@ -323,7 +323,7 @@ namespace PBDSim
             // 5-man driver, so use the same offscreen completion path as raids.
             // Keeping UBRS in the dungeon tier means fresh 60s can receive its
             // real boss-table upgrades before they unlock Molten Core.
-            isSim = out.groupSize > 5;
+            isSim = out.groupSize > DefaultGroupSize;
             return true;
         }
         out = pool[urand(0, uint32(pool.size() - 1))];   // raids: both factions run them

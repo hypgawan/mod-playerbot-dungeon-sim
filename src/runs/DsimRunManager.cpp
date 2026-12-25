@@ -49,9 +49,6 @@ namespace PBDSim
         // True while the dungeon-clear run is still active. StartAutonomousClear
         // enables the clear on the tank FindLeaderTank elects, which may not be
         // run.leaderGuid, so we check EVERY member rather than one assumed leader.
-        // The value lookup is null-checked: a bot whose context has no DC values
-        // registered returns null from GetValue, and dereferencing that null was the
-        // crash (mod_playerbot_dungeon_sim.cpp line 348).
         bool ClearStillActive(Run const& run)
         {
             // Ask mod-dungeon-clear itself. The old standalone "dungeon clear enabled"
@@ -181,7 +178,7 @@ namespace PBDSim
             // extra LFG shout partway through so passers-by see them looking.
             if (!run.midAnnounced && run.stateMs > (Cfg().StageSeconds / 2) * IN_MILLISECONDS)
             {
-                AnnounceLfg(leader, run.name, run.guildId != 0, uint32(run.members.size()), 5);
+                AnnounceLfg(leader, run.name, run.guildId != 0, uint32(run.members.size()), DefaultGroupSize);
                 run.midAnnounced = true;
             }
             if (run.stateMs > Cfg().StageSeconds * IN_MILLISECONDS)

@@ -73,6 +73,20 @@ namespace PBDSim
             return items;
         }
 
+        // Every distinct item the dungeon's bosses can drop (the guaranteed reward pool).
+        std::vector<uint32> LoadDungeonLootPool(uint32 dungeonId)
+        {
+            std::vector<uint32> pool;
+            for (uint32 boss : LoadDungeonBossEntries(dungeonId))
+            {
+                std::vector<uint32> drops = LoadBossLoot(boss);
+                pool.insert(pool.end(), drops.begin(), drops.end());
+            }
+            std::sort(pool.begin(), pool.end());
+            pool.erase(std::unique(pool.begin(), pool.end()), pool.end());
+            return pool;
+        }
+
         bool ClassAllowed(ItemTemplate const* p, uint8 cls)
         {
             if (p->AllowableClass == uint32(-1))
@@ -344,15 +358,7 @@ namespace PBDSim
         if (!Cfg().AwardEnabled)
             return;
 
-        std::vector<uint32> bosses = LoadDungeonBossEntries(run.dungeonId);
-        std::vector<uint32> pool;
-        for (uint32 e : bosses)
-        {
-            std::vector<uint32> drops = LoadBossLoot(e);
-            pool.insert(pool.end(), drops.begin(), drops.end());
-        }
-        std::sort(pool.begin(), pool.end());
-        pool.erase(std::unique(pool.begin(), pool.end()), pool.end());
+        std::vector<uint32> const pool = LoadDungeonLootPool(run.dungeonId);
 
         for (ObjectGuid const& g : run.members)
         {
@@ -401,14 +407,7 @@ namespace PBDSim
         if (!bot || !EligibleForBonusGear(bot))
             return false;
 
-        std::vector<uint32> pool;
-        for (uint32 boss : LoadDungeonBossEntries(mission.dungeonId))
-        {
-            std::vector<uint32> drops = LoadBossLoot(boss);
-            pool.insert(pool.end(), drops.begin(), drops.end());
-        }
-        std::sort(pool.begin(), pool.end());
-        pool.erase(std::unique(pool.begin(), pool.end()), pool.end());
+        std::vector<uint32> const pool = LoadDungeonLootPool(mission.dungeonId);
 
         uint32 awarded = 0;
         std::unordered_set<uint32> used;

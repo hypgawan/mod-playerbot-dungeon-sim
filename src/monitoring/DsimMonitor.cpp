@@ -5,11 +5,11 @@
 #include "Map.h"
 #include "ObjectAccessor.h"
 #include "Player.h"
-#include "PlayerbotAI.h"
 
 // Public API of the patched mod-dungeon-clear (DescribeClear).
 #include "DungeonClearControl.h"
 
+#include "common/DsimPlayerUtil.h"
 #include "monitoring/DsimMonitorUtil.h"
 
 #include <algorithm>
@@ -105,7 +105,7 @@ namespace PBDSim
             b.name = p->GetName();
             b.level = p->GetLevel();
             b.classId = p->getClass();
-            b.role = PlayerbotAI::IsTank(p) ? 1 : PlayerbotAI::IsHeal(p) ? 2 : 3;
+            b.role = uint8(RoleOf(p));
             b.alive = p->IsAlive();
             b.hpPct = uint32(p->GetHealthPct() + 0.5f);
             if (Map* map = p->GetMap())

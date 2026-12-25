@@ -14,6 +14,23 @@ namespace PBDSim
         return p && (!GET_PLAYERBOT_AI(p) || IsSelfBot(p));
     }
 
+    BotRole RoleOf(Player* p)
+    {
+        return PlayerbotAI::IsTank(p) ? BotRole::Tank : PlayerbotAI::IsHeal(p) ? BotRole::Healer : BotRole::Dps;
+    }
+
+    Cand MakeCand(Player* p)
+    {
+        Cand c;
+        c.player = p;
+        c.guid = p->GetGUID();
+        c.level = p->GetLevel();
+        c.team = uint8(p->GetTeamId());
+        c.tank = PlayerbotAI::IsTank(p);
+        c.heal = PlayerbotAI::IsHeal(p);
+        return c;
+    }
+
     bool OnInstanceMap(Player* p, uint32 mapId)
     {
         return p && p->GetMapId() == mapId && p->GetMap() && p->GetMap()->IsDungeon();
