@@ -8,6 +8,7 @@
 #include "Log.h"
 #include "ObjectAccessor.h"
 #include "Player.h"
+#include "PlayerbotAI.h"   // ChatChannelId
 #include "Random.h"
 #include "SharedDefines.h"
 
