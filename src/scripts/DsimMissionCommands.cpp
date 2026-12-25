@@ -1,0 +1,158 @@
+// `.dngsim mission *`: the machine-readable GBM| protocol of the GuildBotMissions addon
+// (README, "Addon protocol"). Every reply line starts with GBM| and is parsed by the addon:
+// do not change the format.
+
+#include "Chat.h"
+#include "DatabaseEnv.h"
+#include "Field.h"
+#include "GameTime.h"
+#include "ObjectAccessor.h"
+#include "Player.h"
+#include "PlayerbotAI.h"
+#include "Playerbots.h"
+#include "QueryResult.h"
+
+#include "content/DsimContent.h"
+#include "missions/DsimGuildMissions.h"
+#include "monitoring/DsimMonitor.h"
+#include "monitoring/DsimMonitorUtil.h"
+#include "rewards/DsimLoot.h"
+#include "runs/DsimRunManager.h"
+#include "scripts/DsimMissionCommands.h"
+
+#include <mutex>
+#include <shared_mutex>
+#include <string>
+
+namespace PBDSim
+{
+    bool HandleMissionRoster(ChatHandler* handler)
+    {
+        Player* owner = handler->GetPlayer();
+        if (!owner || !owner->GetGuildId())
+        {
+            handler->SendSysMessage("GBM|ERROR|You must be in a guild.");
+            return true;
+        }
+        handler->SendSysMessage("GBM|ROSTER_BEGIN");
+        uint32 count = 0;
+        std::shared_lock<std::shared_mutex> lock(*HashMapHolder<Player>::GetLock());
+        for (auto const& pair : ObjectAccessor::GetPlayers())
+        {
+            Player* bot = pair.second;
+            if (!bot || bot->GetGuildId() != owner->GetGuildId() || !IsPrefixedBotAccount(bot))
+                continue;
+            PlayerbotAI* ai = GET_PLAYERBOT_AI(bot);
+            if (!ai || IsSelfBot(bot))
+                continue;
+            char const* role = PlayerbotAI::IsTank(bot) ? "tank" : PlayerbotAI::IsHeal(bot) ? "healer" : "dps";
+            bool const busy = !IsBotFree(bot) || BotInGuildMission(bot->GetGUID().GetCounter());
+            handler->PSendSysMessage("GBM|ROSTER|{}|{}|{}|{}", bot->GetName(), uint32(bot->GetLevel()), role,
+                busy ? "busy" : "ready");
+            ++count;
+        }
+        handler->PSendSysMessage("GBM|ROSTER_END|{}", count);
+        return true;
+    }
+
+    bool HandleMissionDungeons(ChatHandler* handler)
+    {
+        // Every vanilla 5-man (max_level <= 60 keeps TBC / WotLK templates out for now;
+        // lift that bound when those dungeons are enabled for missions). The list is
+        // filtered exactly like a dispatch is (disables table + progression gate), so
+        // the board never offers a dungeon StartGuildMission would then refuse.
+        QueryResult rows = WorldDatabase.Query(
+            "SELECT id, name, min_level, max_level, map_id FROM playerbot_dungeon_template "
+            "WHERE is_raid = 0 AND max_level <= 60 ORDER BY min_level, max_level, id");
+        handler->SendSysMessage("GBM|DUNGEON_BEGIN");
+        uint32 count = 0;
+        if (rows)
+        {
+            do
+            {
+                Field* f = rows->Fetch();
+                uint32 const mapId = f[4].Get<uint32>();
+                if (!IsMapAvailable(mapId) || !IsAllowedByProgression(mapId))
+                    continue;
+                handler->PSendSysMessage("GBM|DUNGEON|{}|{}|{}|{}", f[0].Get<uint32>(),
+                    f[1].Get<std::string>(), uint32(f[2].Get<uint8>()), uint32(f[3].Get<uint8>()));
+                ++count;
+            } while (rows->NextRow());
+        }
+        handler->PSendSysMessage("GBM|DUNGEON_END|{}", count);
+        return true;
+    }
+
+    bool HandleMissionSend(ChatHandler* handler, uint32 dungeonId)
+    {
+        GuildMission mission;
+        std::string error;
+        if (!StartGuildMission(handler->GetPlayer(), dungeonId, mission, error))
+        {
+            handler->PSendSysMessage("GBM|ERROR|{}", error);
+            return true;
+        }
+        handler->PSendSysMessage("GBM|DISPATCHED|{}|{}|{}|{}", mission.id, mission.dungeonName,
+            mission.endsAt, uint32(mission.members.size()));
+        return true;
+    }
+
+    bool HandleMissionStatus(ChatHandler* handler)
+    {
+        Player* owner = handler->GetPlayer();
+        handler->SendSysMessage("GBM|MISSION_BEGIN");
+        uint32 count = 0;
+        uint32 const now = uint32(GameTime::GetGameTime().count());
+        if (owner)
+        {
+            for (GuildMission const& mission : Missions())
+            {
+                if (mission.guildId != owner->GetGuildId())
+                    continue;
+                // GBM|MISSION|id|name|secondsLeft|rewarded|members|totalSeconds|dungeonId
+                // (the last two are optional extras: older addons ignore them)
+                handler->PSendSysMessage("GBM|MISSION|{}|{}|{}|{}|{}|{}|{}", mission.id, mission.dungeonName,
+                    mission.endsAt > now ? mission.endsAt - now : 0,
+                    uint32(mission.rewarded.size()), uint32(mission.members.size()),
+                    mission.endsAt > mission.startedAt ? mission.endsAt - mission.startedAt : 0,
+                    mission.dungeonId);
+                ++count;
+            }
+        }
+        handler->PSendSysMessage("GBM|MISSION_END|{}", count);
+        return true;
+    }
+
+    // Machine-readable mission detail for addons, restricted to the caller's own guild:
+    //   GBM|MDETAIL_BEGIN|id
+    //   GBM|MDETAIL|id|dungeon|dungeonId|secondsLeft|totalSeconds|rewarded|members
+    //   GBM|MBOT|id|name|level|classId|role|online|rewarded      (role: 1 tank, 2 healer, 3 dps, 0 unknown)
+    //   GBM|MDETAIL_END|id
+    bool HandleMissionDetail(ChatHandler* handler, Optional<std::string> idArg)
+    {
+        Player* owner = handler->GetPlayer();
+        uint64 id = 0;
+        if (!owner || !idArg || !DsimMon::ParseId(*idArg, id))
+        {
+            handler->SendSysMessage("GBM|ERROR|Usage: .dngsim mission detail <mission id>");
+            return true;
+        }
+        for (GuildMission const& m : Missions())
+        {
+            if (m.id != id || m.guildId != owner->GetGuildId())
+                continue;
+            uint32 const now = uint32(GameTime::GetGameTime().count());
+            handler->PSendSysMessage("GBM|MDETAIL_BEGIN|{}", m.id);
+            handler->PSendSysMessage("GBM|MDETAIL|{}|{}|{}|{}|{}|{}|{}", m.id, m.dungeonName, m.dungeonId,
+                m.endsAt > now ? m.endsAt - now : 0, m.endsAt > m.startedAt ? m.endsAt - m.startedAt : 0,
+                uint32(m.rewarded.size()), uint32(m.members.size()));
+            for (BotLine const& b : MissionBotLines(m))
+                handler->PSendSysMessage("GBM|MBOT|{}|{}|{}|{}|{}|{}|{}", m.id, b.name, uint32(b.level),
+                    uint32(b.classId), uint32(b.role), b.online ? 1u : 0u, b.rewarded ? 1u : 0u);
+            handler->PSendSysMessage("GBM|MDETAIL_END|{}", m.id);
+            return true;
+        }
+        handler->SendSysMessage("GBM|ERROR|Unknown mission.");
+        return true;
+    }
+}
