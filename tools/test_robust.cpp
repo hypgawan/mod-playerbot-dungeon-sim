@@ -1,4 +1,6 @@
-#include "DsimRobust.h"
+// Standalone test for src/common/DsimRobust.h.
+//   g++ -std=c++17 -I src tools/test_robust.cpp -o /tmp/t && /tmp/t
+#include "common/DsimRobust.h"
 #include <cstdio>
 
 static int g_fail = 0;

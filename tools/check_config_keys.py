@@ -21,7 +21,7 @@ KEY = r"PlayerbotDungeonSim\.[A-Za-z0-9_.]+"
 
 def main() -> int:
     read = set()
-    for path in sorted((ROOT / "src").glob("*.cpp")):
+    for path in sorted((ROOT / "src").rglob("*.cpp")):
         read |= set(re.findall(r'"(' + KEY + r')"', path.read_text(encoding="utf-8")))
     documented = set(re.findall(r"^\s*(" + KEY + r")\s*=", CONF.read_text(encoding="utf-8"), re.M))
 

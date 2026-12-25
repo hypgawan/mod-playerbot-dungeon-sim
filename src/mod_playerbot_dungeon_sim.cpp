@@ -61,7 +61,7 @@
 
 // Public API of the patched mod-dungeon-clear (StartAutonomousClear, IsClearActive, DescribeClear).
 #include "DungeonClearControl.h"
-#include "DsimRobust.h"
+#include "common/DsimRobust.h"
 
 #include <algorithm>
 #include <cmath>
@@ -74,12 +74,12 @@
 #include <vector>
 
 // Self-contained "bot is busy" registry (mod mod-playerbots master has no shared bus).
-#include "BotActivityRegistry.h"
+#include "compat/BotActivityRegistry.h"
 
-#include "IpBridge.h"   // mod-individual-progression access (see header: enum clash)
+#include "compat/IpBridge.h"   // mod-individual-progression access (see header: enum clash)
 #include "CharacterCache.h"
-#include "DsimMonitorUtil.h"
-#include "DsimSafety.h"
+#include "monitoring/DsimMonitorUtil.h"
+#include "safety/DsimSafety.h"
 
 using namespace Acore::ChatCommands;
 

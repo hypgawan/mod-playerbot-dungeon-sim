@@ -1,9 +1,9 @@
-// Standalone test for src/DsimMonitorUtil.h.
+// Standalone test for src/monitoring/DsimMonitorUtil.h.
 //   g++ -std=c++17 -I src tools/test_monitor_util.cpp -o /tmp/t && /tmp/t
 #include <cstdio>
 #include <cstdlib>
 #include <string>
-#include "DsimMonitorUtil.h"
+#include "monitoring/DsimMonitorUtil.h"
 
 static int fails = 0;
 #define CHECK(cond) do { if (!(cond)) { std::printf("FAIL line %d: %s\n", __LINE__, #cond); ++fails; } } while (0)

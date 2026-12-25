@@ -1,4 +1,4 @@
-#include "IpBridge.h"
+#include "compat/IpBridge.h"
 
 // Optional dependency: without mod-individual-progression every call is a no-op.
 #if defined(__has_include)

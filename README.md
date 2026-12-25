@@ -85,7 +85,7 @@ Building against unpatched upstream fails with a missing header (`DungeonClearCo
 - **mod-dungeon-clear** with the autonomous-bot-runs patch above, and `DungeonClear.AllowAutonomousBotRuns = 1`.
 - Optional: **mod-individual-progression** (see the conf, `ProgressionPolicy`).
 
-No other module is needed: the "bot is busy" registry (`src/BotActivityRegistry.h`) is self-contained.
+No other module is needed: the "bot is busy" registry (`src/compat/BotActivityRegistry.h`) is self-contained.
 
 ## Installation
 

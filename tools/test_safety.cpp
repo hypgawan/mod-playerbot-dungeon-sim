@@ -1,8 +1,8 @@
-// Standalone test for src/DsimSafety.h.
+// Standalone test for src/safety/DsimSafety.h.
 //   g++ -std=c++17 -I src tools/test_safety.cpp -o /tmp/t && /tmp/t
 #include <cstdio>
 #include <string>
-#include "DsimSafety.h"
+#include "safety/DsimSafety.h"
 
 static int fails = 0;
 #define CHECK(cond) do { if (!(cond)) { std::printf("FAIL line %d: %s\n", __LINE__, #cond); ++fails; } } while (0)
