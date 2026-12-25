@@ -1,0 +1,332 @@
+#include "content/DsimContent.h"
+
+#include "DatabaseEnv.h"
+#include "Field.h"
+#include "QueryResult.h"
+#include "DisableMgr.h"
+#include "Log.h"
+#include "Player.h"
+#include "Random.h"
+#include "SharedDefines.h"
+
+#include "common/DsimConfig.h"
+#include "common/DsimPlayerUtil.h"
+#include "compat/IpBridge.h"
+#include "rewards/DsimProgression.h"
+
+#include <algorithm>
+
+namespace PBDSim
+{
+    namespace
+    {
+        // The state the bots are allowed to play up to, in mod-individual-progression
+        // terms (ProgressionState: 0 = start ... 18 = WotLK tier 5; the value means
+        // "this much is COMPLETED"). Policy 1 reads the highest state among online
+        // human players, so on a solo server it is exactly the player's own
+        // progression and with several humans the furthest-along one wins. The last
+        // value seen is remembered, so bots keep their level of access while the
+        // human is offline; after a restart with nobody online, ProgressionOfflineState
+        // applies until the first human logs in. IP's own ProgressionLimit is honored.
+        int g_lastHumanState = -1;
+
+        // Returns false when the gate is inactive (policy 0, IP absent or disabled).
+        bool ReferenceProgression(uint8& state)
+        {
+            if (Cfg().ProgressionPolicy == 0 || !PbDsimIp::IsEnabled())
+                return false;
+
+            int value;
+            if (Cfg().ProgressionPolicy == 2)
+            {
+                value = int(Cfg().ProgressionFixedState);
+            }
+            else
+            {
+                int best = -1;
+                ForEachOnlinePlayer([&best](Player* p)
+                {
+                    if (p->IsInWorld() && IsHumanPlayer(p))
+                        best = std::max(best, PbDsimIp::GetState(p));
+                });
+                if (best >= 0)
+                    g_lastHumanState = best;
+                value = g_lastHumanState >= 0 ? g_lastHumanState : int(Cfg().ProgressionOfflineState);
+            }
+
+            if (PbDsimIp::Limit() > 0)
+                value = std::min(value, PbDsimIp::Limit());
+            state = uint8(std::max(0, value));
+            return true;
+        }
+
+        // Per-map "state that must be completed to enter", from the world table
+        // playerbot_dungeon_progression_gate. A map with no row is never gated.
+        std::unordered_map<uint32, uint8> g_gate;
+        bool g_gateLoaded = false;
+
+        void LoadGateTable()
+        {
+            g_gate.clear();
+            g_gateLoaded = true;
+            if (QueryResult res = WorldDatabase.Query("SELECT map_id, required_state FROM playerbot_dungeon_progression_gate"))
+            {
+                do
+                {
+                    Field* f = res->Fetch();
+                    g_gate[f[0].Get<uint32>()] = f[1].Get<uint8>();
+                } while (res->NextRow());
+            }
+            LOG_INFO("module", "[DungeonSim] Progression gate: {} map rules loaded.", g_gate.size());
+        }
+
+        // All dungeon templates, read once and kept in memory. The table is static
+        // game data; `.reload config` clears the cache so an edited table is re-read.
+        // Selection used to run this query (plus a per-row progression scan) on every
+        // formation attempt.
+        struct TemplateRow
+        {
+            DungeonTemplate d;
+            bool isRaid = false;
+        };
+        std::vector<TemplateRow> g_templates;
+        bool g_templatesLoaded = false;
+
+        void EnsureTemplatesLoaded()
+        {
+            if (g_templatesLoaded)
+                return;
+            g_templates.clear();
+            g_templatesLoaded = true;
+            QueryResult res = WorldDatabase.Query(
+                "SELECT id, name, map_id, min_level, max_level, group_size, "
+                "entrance_x, entrance_y, entrance_z, entrance_o, is_raid "
+                "FROM playerbot_dungeon_template");
+            if (!res)
+                return;
+            do
+            {
+                Field* f = res->Fetch();
+                TemplateRow r;
+                r.d.id = f[0].Get<uint32>();
+                r.d.name = f[1].Get<std::string>();
+                r.d.mapId = f[2].Get<uint16>();
+                r.d.minLevel = f[3].Get<uint8>();
+                r.d.maxLevel = f[4].Get<uint8>();
+                r.d.groupSize = f[5].Get<uint8>();
+                r.d.ex = f[6].Get<float>();
+                r.d.ey = f[7].Get<float>();
+                r.d.ez = f[8].Get<float>();
+                r.d.eo = f[9].Get<float>();
+                r.isRaid = f[10].Get<bool>();
+                g_templates.push_back(std::move(r));
+            } while (res->NextRow());
+            LOG_INFO("module", "[DungeonSim] {} dungeon templates cached.", g_templates.size());
+        }
+
+        std::vector<DungeonTemplate> LoadTemplates(uint8 level, bool isRaid, std::vector<uint32> const& mapFilter)
+        {
+            EnsureTemplatesLoaded();
+            // The progression reference scans the online players, so resolve it once
+            // per call instead of once per template row.
+            uint8 refState = 0;
+            bool const gated = ReferenceProgression(refState);
+            if (gated && !g_gateLoaded)
+                LoadGateTable();
+
+            std::vector<DungeonTemplate> out;
+            for (TemplateRow const& r : g_templates)
+            {
+                DungeonTemplate const& d = r.d;
+                if (r.isRaid != isRaid || d.minLevel > level || d.maxLevel < level)
+                    continue;
+                if (!mapFilter.empty() && std::find(mapFilter.begin(), mapFilter.end(), d.mapId) == mapFilter.end())
+                    continue;
+                if (!IsMapAvailable(d.mapId))   // `disables` table
+                    continue;
+                if (gated)
+                {
+                    auto it = g_gate.find(d.mapId);
+                    if (it != g_gate.end() && refState < it->second)
+                        continue;
+                }
+                out.push_back(d);
+            }
+            return out;
+        }
+
+        struct ContentStage { bool isRaid; std::vector<uint32> mapIds; uint32 attuneQuest; };
+
+        std::vector<ContentStage> const& Ladder(uint8 cap)
+        {
+            // Level-60 ladder: 5-man dungeons, then the classic raid progression.
+            // Raids run in SIM mode (dungeon clear can't drive 20/40-mans); the tier
+            // itself is the progression gate ("earn your way up"), with an optional
+            // real-attunement check layered on top.
+            static std::vector<ContentStage> const l60 = {
+                { false, {},          0 },
+                { true,  {409},       0 },
+                { true,  {249},       0 },
+                { true,  {469},       7761 },
+                { true,  {309, 509},  0 },
+                { true,  {531},       0 },
+                { true,  {533},       0 },
+            };
+            // 70/80 raid ladders slot in here next; for now higher caps run their
+            // max-level 5-mans (heroics are is_raid = 0, so they flow through here).
+            static std::vector<ContentStage> const lDungeonOnly = {
+                { false, {}, 0 },
+            };
+            return cap >= 70 ? lDungeonOnly : l60;
+        }
+
+        // Per-dungeon faction bias: Alliance weight 0..100 (Horde weight = 100 - it).
+        // 0 means that faction is never routed there. Matches the classic geography:
+        // RFC is Horde-only, the Barrens/Silverpine dungeons lean Horde, Westfall's
+        // Deadmines leans Alliance; everything else is normalized 50/50. (Code table
+        // for now — easy to move to a DB column later.)
+        uint32 AllianceWeight(uint32 mapId)
+        {
+            switch (mapId)
+            {
+            case 389: return 0;    // Ragefire Chasm  — Horde only
+            case 43:  return 15;   // Wailing Caverns — Horde-favored
+            case 33:  return 25;   // Shadowfang Keep — Horde-favored
+            case 34:  return 100;  // Stormwind Stockade — Alliance only
+            case 36:  return 85;   // Deadmines        — Alliance-favored
+            default:  return 50;   // normalized
+            }
+        }
+
+        uint32 TeamWeight(uint32 mapId, uint8 team)
+        {
+            uint32 const a = AllianceWeight(mapId);
+            return team == uint8(TEAM_ALLIANCE) ? a : (100 - a);
+        }
+
+        // Weighted pick honoring faction bias; entries with weight 0 are excluded
+        // (so Alliance never rolls RFC, Horde never rolls the Stockade, etc.).
+        bool PickDungeonByFaction(std::vector<DungeonTemplate> const& pool, uint8 team, DungeonTemplate& out)
+        {
+            uint32 total = 0;
+            for (DungeonTemplate const& d : pool)
+                total += TeamWeight(d.mapId, team);
+            if (total == 0)
+                return false;
+            uint32 roll = urand(1, total);
+            for (DungeonTemplate const& d : pool)
+            {
+                uint32 const w = TeamWeight(d.mapId, team);
+                if (w == 0)
+                    continue;
+                if (roll <= w)
+                {
+                    out = d;
+                    return true;
+                }
+                roll -= w;
+            }
+            out = pool.back();
+            return true;
+        }
+    }
+
+    bool IsAllowedByProgression(uint32 mapId)
+    {
+        uint8 state = 0;
+        if (!ReferenceProgression(state))
+            return true;
+        if (!g_gateLoaded)
+            LoadGateTable();
+        auto it = g_gate.find(mapId);
+        return it == g_gate.end() || state >= it->second;
+    }
+
+    void InvalidateContentCaches()
+    {
+        g_gateLoaded = false;
+        g_templatesLoaded = false;
+    }
+
+    // Resolve a landing spot INSIDE the instance map. Prefer the real instance
+    // start from areatrigger_teleport (coords on the dungeon map); fall back to
+    // the template's stored coords on the same map if none is registered.
+    void ResolveInstanceStart(DungeonTemplate const& d, float& x, float& y, float& z, float& o)
+    {
+        x = d.ex; y = d.ey; z = d.ez; o = d.eo;
+        QueryResult at = WorldDatabase.Query(
+            "SELECT target_position_x, target_position_y, target_position_z, target_orientation "
+            "FROM areatrigger_teleport WHERE target_map = {} LIMIT 1",
+            d.mapId);
+        if (!at)
+            return;
+        Field* f = at->Fetch();
+        x = f[0].Get<float>();
+        y = f[1].Get<float>();
+        z = f[2].Get<float>();
+        o = f[3].Get<float>();
+    }
+
+    // Honor the core `disables` table: never send a party to a disabled map
+    // (e.g. on this realm Maraudon and Dire Maul are disabled).
+    bool IsMapAvailable(uint32 mapId)
+    {
+        return !DisableMgr::IsDisabledFor(DISABLE_TYPE_MAP, mapId, nullptr);
+    }
+
+    bool FindMissionDungeon(uint32 id, DungeonTemplate& out)
+    {
+        EnsureTemplatesLoaded();
+        for (TemplateRow const& r : g_templates)
+        {
+            if (r.d.id != id || r.isRaid)
+                continue;
+            out = r.d;
+            return IsMapAvailable(out.mapId) && IsAllowedByProgression(out.mapId);
+        }
+        return false;
+    }
+
+    bool SelectContentForBot(Player* tank, DungeonTemplate& out, bool& isSim)
+    {
+        Progression const prog = LoadProgression(tank->GetGUID().GetCounter(), tank->GetLevel());
+        std::vector<ContentStage> const& ladder = Ladder(prog.levelCap);
+        if (ladder.empty())
+            return false;
+        size_t const idx = prog.tier < ladder.size() ? size_t(prog.tier) : ladder.size() - 1;
+        ContentStage stage = ladder[idx];
+
+        if (stage.isRaid && stage.attuneQuest && Cfg().RequireRealAttunement &&
+            !tank->GetQuestRewardStatus(stage.attuneQuest))
+            stage = ladder.front();   // not attuned -> keep running dungeons
+
+        std::vector<DungeonTemplate> pool = LoadTemplates(tank->GetLevel(), stage.isRaid, stage.mapIds);
+        isSim = stage.isRaid;
+        if (pool.empty() && stage.isRaid)
+        {
+            pool = LoadTemplates(tank->GetLevel(), false, {});   // fall back to dungeons
+            isSim = false;
+        }
+        if (pool.empty())
+            return false;
+
+        if (!isSim)
+        {
+            // Route by faction bias for 5-mans (RFC Horde-only, DM Alliance-favored,
+            // SFK/WC Horde-favored, rest 50/50). If nothing is faction-appropriate,
+            // no dungeon this pick.
+            if (!PickDungeonByFaction(pool, tank->GetTeamId(), out))
+                return false;
+
+            // Classic UBRS is a 10-player pre-raid instance. A normal Group
+            // cannot carry that roster and dungeon-clear is intentionally a
+            // 5-man driver, so use the same offscreen completion path as raids.
+            // Keeping UBRS in the dungeon tier means fresh 60s can receive its
+            // real boss-table upgrades before they unlock Molten Core.
+            isSim = out.groupSize > 5;
+            return true;
+        }
+        out = pool[urand(0, uint32(pool.size() - 1))];   // raids: both factions run them
+        return true;
+    }
+}
