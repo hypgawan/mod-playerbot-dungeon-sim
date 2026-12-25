@@ -1,6 +1,5 @@
 #include "runs/DsimRunManager.h"
 
-#include "GameTime.h"
 #include "Group.h"
 #include "Log.h"
 #include "Map.h"
@@ -23,6 +22,7 @@
 
 #include <algorithm>
 #include <string>
+#include <vector>
 
 namespace PBDSim
 {

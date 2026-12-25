@@ -3,7 +3,6 @@
 #include "Group.h"
 #include "GroupMgr.h"
 #include "Log.h"
-#include "ObjectAccessor.h"
 #include "Player.h"
 #include "PlayerbotAI.h"
 #include "Playerbots.h"

@@ -8,7 +8,6 @@
 #include "Log.h"
 #include "ObjectAccessor.h"
 #include "Player.h"
-#include "PlayerbotAI.h"
 #include "Random.h"
 #include "SharedDefines.h"
 

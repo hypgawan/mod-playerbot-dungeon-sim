@@ -13,6 +13,7 @@
 #include "monitoring/DsimMonitorUtil.h"
 
 #include <algorithm>
+#include <deque>
 
 namespace PBDSim
 {

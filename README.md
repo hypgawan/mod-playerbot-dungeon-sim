@@ -228,8 +228,9 @@ channels are all tunable.
 
 ## Code layout
 
-Every source file under `src/` has the `Dsim` prefix, because AzerothCore puts the include folders of all modules on one
-shared path.
+Source files under `src/` have the `Dsim` prefix, because AzerothCore puts the include folders of all modules on one
+shared path. The exceptions predate the layout and keep their names: `loader.h`, `compat/IpBridge.*` and
+`compat/BotActivityRegistry.h`.
 
 | Folder | Content |
 |---|---|

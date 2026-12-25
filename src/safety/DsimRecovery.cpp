@@ -16,8 +16,9 @@
 #include "runs/DsimRunManager.h"
 #include "safety/DsimSafety.h"
 
-#include <algorithm>
+#include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace PBDSim
 {
