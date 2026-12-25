@@ -226,6 +226,28 @@ See `conf/mod_playerbot_dungeon_sim.conf.dist` — run cadence, group rules, awa
 amounts, legendary gates, the raid-sim duration, attunement, and the LFG-chat
 channels are all tunable.
 
+## Code layout
+
+Every source file under `src/` has the `Dsim` prefix, because AzerothCore puts the include folders of all modules on one
+shared path.
+
+| Folder | Content |
+|---|---|
+| `DsimLoader.cpp` | Registers the scripts (the generated module loader calls `Addmod_playerbot_dungeon_simScripts`). |
+| `common/` | Settings (`DsimConfig`, read through `Cfg()`), shared types (`DsimTypes`), player helpers, pure robustness rules (`DsimRobust.h`). |
+| `compat/` | `IpBridge` (the only file that includes mod-individual-progression) and the "bot is busy" registry. |
+| `content/` | Dungeon templates, `disables` table, progression gate, content ladder. |
+| `rewards/` | Per-bot ladder progression, run and mission awards, companion personal loot. |
+| `social/` | City staging and LFG/General/Trade announces. |
+| `runs/` | The runs in flight and their state machine (`DsimRunManager`), forming new runs (`DsimFormation`). |
+| `safety/` | Crash-safety journal, recovery and stray sweeps (`DsimRecovery`), pure decision rules (`DsimSafety.h`). |
+| `missions/` | Guild missions. |
+| `monitoring/` | Clear sampling, finished-run history, status views, pure formatting helpers (`DsimMonitorUtil.h`). |
+| `scripts/` | World hooks, the `.dngsim` command table and the `.dngsim mission` handlers (addon protocol). |
+
+The pure headers (`DsimRobust.h`, `DsimSafety.h`, `DsimMonitorUtil.h`) have no AzerothCore dependency and are unit
+tested by `tools/test_*.cpp` (`g++ -std=c++17 -Isrc tools/test_robust.cpp -o /tmp/t && /tmp/t`).
+
 ## Credits
 
 Built on AzerothCore and mod-playerbots. Requires a forked mod-dungeon-clear.
