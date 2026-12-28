@@ -67,6 +67,27 @@ namespace PBDSim
             return false;
         }
 
+        // Records each member's homebind when the clear starts (see VetoTeleportOut). A member not
+        // found at that moment is skipped: its homebind is then simply not restored.
+        void SnapshotHomes(Run& run)
+        {
+            run.homes.clear();
+            for (ObjectGuid const& g : run.members)
+            {
+                Player* m = ObjectAccessor::FindPlayer(g);
+                if (!m || !m->IsInWorld())
+                    continue;
+                HomeSnapshot h;
+                h.guid = g;
+                h.mapId = m->m_homebindMapId;
+                h.areaId = m->m_homebindAreaId;
+                h.x = m->m_homebindX;
+                h.y = m->m_homebindY;
+                h.z = m->m_homebindZ;
+                run.homes.push_back(h);
+            }
+        }
+
         void ReleaseRunBots(Run const& run)
         {
             for (ObjectGuid const& g : run.members)
@@ -244,6 +265,7 @@ namespace PBDSim
                 if (DungeonClearControl::StartAutonomousClear(leader))
                 {
                     run.clearStarted = true;
+                    SnapshotHomes(run);
                     g_formBreaker.OnSuccess();
                     run.state = RUN_CLEARING;
                     run.stateMs = 0;
@@ -411,10 +433,32 @@ namespace PBDSim
             if (std::find(r.members.begin(), r.members.end(), guid) == r.members.end())
                 continue;
             bool const clearing = r.state == RUN_CLEARING && r.mode == RUN_MODE_REAL;
-            bool const alive = p->IsAlive() && !p->HasPlayerFlag(PLAYER_FLAGS_GHOST);
-            if (!DsimSafety::ShouldBlockTeleport(!IsHumanPlayer(p), clearing, alive, OnInstanceMap(p, r.mapId),
-                    destMapId == r.mapId))
+            bool const destIsRunMap = destMapId == r.mapId;
+            // Cheap checks first: this hook runs on every teleport of every player.
+            if (!clearing || destIsRunMap || IsHumanPlayer(p))
                 return false;
+            bool const alive = p->IsAlive() && !p->HasPlayerFlag(PLAYER_FLAGS_GHOST);
+            // With its party: in the leader's group and instance, on the run's map. A bot that left
+            // the group is ejected by the core (instance no longer valid): that must go through.
+            // It also keeps every vetoed bot on the leader's map, so one map thread writes the run.
+            Player* leader = ObjectAccessor::FindPlayer(r.leaderGuid);
+            bool const withParty = leader && leader->IsInWorld() && p->GetGroup() &&
+                p->GetGroup() == leader->GetGroup() && SameInstance(p, leader) && OnInstanceMap(p, r.mapId);
+            if (!DsimSafety::ShouldBlockTeleport(true, clearing, RunHasRealPlayer(r), alive, withParty,
+                    destIsRunMap))
+                return false;
+
+            // Playerbots' random teleports may already have moved the homebind (city branch):
+            // put back the one the bot had when the clear started.
+            for (HomeSnapshot const& h : r.homes)
+            {
+                if (h.guid != guid)
+                    continue;
+                if (p->m_homebindMapId != h.mapId || p->m_homebindAreaId != h.areaId ||
+                    p->m_homebindX != h.x || p->m_homebindY != h.y || p->m_homebindZ != h.z)
+                    p->SetHomebind(WorldLocation(h.mapId, h.x, h.y, h.z), h.areaId);
+                break;
+            }
 
             // Playerbots may retry (scheduled random teleports): one note per bot and minute.
             std::string const note = "Blocked a teleport out of the dungeon for " + p->GetName() +

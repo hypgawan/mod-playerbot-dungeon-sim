@@ -59,12 +59,15 @@ namespace DsimSafety
     // Whether a teleport must be refused because it would pull a bot out of a dungeon it is
     // clearing. Playerbots teleports random bots on its own (for example on level up, see
     // Playerbots.AutoTeleportForLevel), and the clear stops as soon as its owner leaves the map.
-    // Only a living bot of a real run in the clearing phase, already on the run's map, going to
-    // another map is blocked. Same-map moves (every dungeon-clear teleport), ghosts going to a
-    // graveyard, humans and the end-of-run trip home (returning phase) are all allowed.
-    inline bool ShouldBlockTeleport(bool isBot, bool inClearingRealRun, bool alive, bool onRunMap, bool destIsRunMap)
+    // Only a living bot of an all-bot real run in the clearing phase, still with its party (in the
+    // run's group and in the leader's instance) and going to another map, is blocked.
+    // Allowed: same-map moves (every dungeon-clear teleport), ghosts going to a graveyard, humans,
+    // runs a human joined (the player may summon the bots), a bot that left the party (the core
+    // ejects it from the instance), and the end-of-run trip home (returning phase).
+    inline bool ShouldBlockTeleport(bool isBot, bool inClearingRealRun, bool runHasHuman, bool alive,
+        bool withParty, bool destIsRunMap)
     {
-        return isBot && inClearingRealRun && alive && onRunMap && !destIsRunMap;
+        return isBot && inClearingRealRun && !runHasHuman && alive && withParty && !destIsRunMap;
     }
 
     // A journal row older than `maxAgeDays` is dropped (bots that never log in again). 0 = never.

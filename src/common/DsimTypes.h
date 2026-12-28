@@ -60,6 +60,15 @@ namespace PBDSim
         RUN_MODE_SIM = 1   // raid: abstract offscreen run, timed, then tier award
     };
 
+    // A member's homebind when the clear started (restored if playerbots moves it, see VetoTeleportOut).
+    struct HomeSnapshot
+    {
+        ObjectGuid guid;
+        uint32 mapId = 0;
+        uint16 areaId = 0;
+        float x = 0.f, y = 0.f, z = 0.f;
+    };
+
     struct Run
     {
         uint64 id = 0;
@@ -91,6 +100,7 @@ namespace PBDSim
         std::string lastClearCategory;
         std::string lastVetoNote;     // last "Blocked a teleport" note, to rate-limit repeats
         uint32 lastVetoNoteSec = 0;
+        std::vector<HomeSnapshot> homes;   // taken when the clear starts
         uint32 bossesKilled = 0;      // last sampled boss progress
         uint32 bossesTotal = 0;
         bool bossBaselineSet = false; // the first sample is a baseline, not a kill

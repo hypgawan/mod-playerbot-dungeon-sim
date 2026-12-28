@@ -40,14 +40,14 @@ int main()
     CHECK(!JournalEntryExpired(1000, 1000 + 999 * 86400, 0));   // 0 = never expires
     CHECK(!JournalEntryExpired(5000, 1000, 7));                 // clock went backwards: keep the row
 
-    // isBot, inClearingRealRun, alive, onRunMap, destIsRunMap
-    CHECK(ShouldBlockTeleport(true,  true,  true,  true,  false));    // level-up teleport out of the dungeon
-    CHECK(!ShouldBlockTeleport(true,  true,  true,  true,  true));    // same-map move (dungeon-clear)
-    CHECK(!ShouldBlockTeleport(true,  true,  false, true,  false));   // dead or ghost: graveyard
-    CHECK(!ShouldBlockTeleport(true,  false, true,  true,  false));   // not clearing (returning home, no run)
-    CHECK(!ShouldBlockTeleport(false, true,  true,  true,  false));   // a human goes where they want
-    CHECK(!ShouldBlockTeleport(true,  true,  true,  false, false));   // outside the dungeon: may be brought back
-    CHECK(!ShouldBlockTeleport(true,  true,  true,  false, true));    // teleport into the run's map
+    // isBot, inClearingRealRun, runHasHuman, alive, withParty, destIsRunMap
+    CHECK(ShouldBlockTeleport(true,  true,  false, true,  true,  false));    // level-up teleport out of the dungeon
+    CHECK(!ShouldBlockTeleport(true,  true,  false, true,  true,  true));    // same-map move (dungeon-clear)
+    CHECK(!ShouldBlockTeleport(true,  true,  false, false, true,  false));   // dead or ghost: graveyard
+    CHECK(!ShouldBlockTeleport(true,  false, false, true,  true,  false));   // not clearing (returning home, no run)
+    CHECK(!ShouldBlockTeleport(false, true,  false, true,  true,  false));   // a human goes where they want
+    CHECK(!ShouldBlockTeleport(true,  true,  true,  true,  true,  false));   // a human joined: summons allowed
+    CHECK(!ShouldBlockTeleport(true,  true,  false, true,  false, false));   // left the group/instance: core ejects it
 
     CHECK(ShouldJournal(true, false));    // bot found in world
     CHECK(ShouldJournal(false, false));   // bot mid-teleport: still recorded
