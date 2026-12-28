@@ -9,6 +9,7 @@
 #include "ScriptMgr.h"
 
 #include "rewards/DsimLoot.h"
+#include "runs/DsimRunGuards.h"
 #include "runs/DsimRunManager.h"
 #include "scripts/DsimScripts.h"
 
@@ -31,14 +32,22 @@ public:
     }
 };
 
-// Keeps run bots inside the dungeon they are clearing. Playerbots teleports random bots on its
-// own (on level up with Playerbots.AutoTeleportForLevel, scheduled RPG/grind teleports); when the
-// clear's owner leaves the map, mod-dungeon-clear stops the clear and the run fails.
-class PlayerbotDungeonSimTeleportGuardScript : public PlayerScript
+// Guards run bots against playerbots' own random-bot maintenance. Teleports: playerbots moves
+// random bots on its own (on level up with Playerbots.AutoTeleportForLevel, scheduled RPG/grind
+// teleports); when the clear's owner leaves the map, mod-dungeon-clear stops the clear and the run
+// fails. Level up: a tank druid could be reset to the cat talent template.
+class PlayerbotDungeonSimRunGuardScript : public PlayerScript
 {
 public:
-    PlayerbotDungeonSimTeleportGuardScript()
-        : PlayerScript("PlayerbotDungeonSimTeleportGuardScript", { PLAYERHOOK_ON_BEFORE_TELEPORT }) { }
+    PlayerbotDungeonSimRunGuardScript()
+        : PlayerScript("PlayerbotDungeonSimRunGuardScript",
+            { PLAYERHOOK_ON_BEFORE_TELEPORT, PLAYERHOOK_ON_LEVEL_CHANGED }) { }
+
+    // Runs before the bot AI handles the level-up packet (see KeepRunTankDruidBear).
+    void OnPlayerLevelChanged(Player* player, uint8 /*oldLevel*/) override
+    {
+        PBDSim::KeepRunTankDruidBear(player);
+    }
 
     bool OnPlayerBeforeTeleport(Player* player, uint32 mapid, float x, float y, float z,
         float /*orientation*/, uint32 /*options*/, Unit* target) override
@@ -54,7 +63,7 @@ void AddSC_mod_playerbot_dungeon_sim()
     AddSC_dsim_world_script();
     AddSC_dsim_command_script();
     new PlayerbotDungeonSimPersonalLootScript();
-    new PlayerbotDungeonSimTeleportGuardScript();
+    new PlayerbotDungeonSimRunGuardScript();
 }
 
 // mod-playerbot-dungeon-sim -> Addmod_playerbot_dungeon_simScripts (called by the

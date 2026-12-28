@@ -90,6 +90,7 @@ namespace PBDSim
         // ---- monitoring (read by `.dngsim status <id>`; never changes behaviour) ----
         DsimMon::Timeline timeline;   // notable events, oldest dropped
         uint32 sampleMs = 0;          // time since the last dungeon-clear sample
+        uint32 guardMs = 0;           // time since the last HoldRandomBotUpdates
         float anchorX = 0.f, anchorY = 0.f, anchorZ = 0.f;   // where the leader last counted as progress
         uint32 anchorMap = 0;
         bool anchorSet = false;

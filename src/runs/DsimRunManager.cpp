@@ -19,6 +19,7 @@
 #include "compat/BotActivityRegistry.h"
 #include "monitoring/DsimMonitor.h"
 #include "rewards/DsimLoot.h"
+#include "runs/DsimRunGuards.h"
 #include "safety/DsimSafety.h"
 #include "social/DsimSocial.h"
 
@@ -191,6 +192,7 @@ namespace PBDSim
         }
 
         constexpr uint32 LeaderGraceMs = 10000;
+        constexpr uint32 GuardIntervalMs = 5000;   // HoldRandomBotUpdates cadence
         constexpr float StallMoveYards = 20.0f;   // moving this far from the anchor counts as progress
 
         // Progress is a boss kill (handled in SampleClear) or the leader getting well away from where it
@@ -438,6 +440,16 @@ namespace PBDSim
         {
             run.stateMs += diff;
             run.totalMs += diff;
+
+            // Before TrackLeader, which may return early: keep playerbots from pulling members out
+            // of the group in every phase the group exists (see HoldRandomBotUpdates).
+            run.guardMs += diff;
+            if (run.guardMs >= GuardIntervalMs)
+            {
+                run.guardMs = 0;
+                if (run.mode == RUN_MODE_REAL && run.state != RUN_RETURNING)
+                    HoldRandomBotUpdates(run);
+            }
 
             Player* leader = ObjectAccessor::FindPlayer(run.leaderGuid);
             if (!TrackLeader(run, leader, diff))

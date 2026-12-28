@@ -159,6 +159,10 @@ The module never leaves bots stuck in a dungeon, and never moves a real player.
 - **Bots kept inside**: while a run is clearing, its bots cannot be teleported out of the dungeon. Playerbots moves bots
   on its own (for example on level up), and the clear would stop. Summons by a real player still work. To move a bot
   with `.tele` or `.recall`, stop the run first with `.dngsim stop <runId>`.
+- **Bots kept in the group**: playerbots makes a random bot leave a group led by another random bot, which is every
+  all-bot run. The module switches that off for the bots of a run.
+- **Tank druids stay bears**: from level 20, playerbots' level-up talent pick turns a bear druid into a cat until it
+  has Thick Hide rank 3 (level 22). A tank druid that levels up during a run is kept on the bear template.
 - **Bad settings**: out-of-range values are corrected at load, with a warning in the log.
 
 The settings are under *Shutdown and crash safety* in the config file.
@@ -175,7 +179,7 @@ modules on one shared path (older exceptions: `loader.h`, `compat/IpBridge.*`, `
 | `content/` | Dungeon templates, `disables` table, progression gate, content ladder |
 | `rewards/` | Ladder progression, run and mission awards, personal loot |
 | `social/` | City staging and channel announces |
-| `runs/` | Runs in flight and their state machine (`DsimRunManager`), forming runs (`DsimFormation`) |
+| `runs/` | Runs in flight and their state machine (`DsimRunManager`), forming runs (`DsimFormation`), guards against playerbots maintenance (`DsimRunGuards`) |
 | `safety/` | Crash journal, recovery and stray sweeps, pure decision rules (`DsimSafety.h`) |
 | `missions/` | Guild missions |
 | `monitoring/` | Clear sampling, run history, status views |

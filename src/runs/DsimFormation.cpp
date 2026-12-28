@@ -14,6 +14,7 @@
 #include "common/DsimPlayerUtil.h"
 #include "common/DsimTypes.h"
 #include "content/DsimContent.h"
+#include "runs/DsimRunGuards.h"
 #include "runs/DsimRunManager.h"
 #include "safety/DsimRecovery.h"
 #include "social/DsimSocial.h"
@@ -110,6 +111,7 @@ namespace PBDSim
                 group->Disband();
                 return false;
             }
+            HoldRandomBotUpdates(run);   // before any AI tick: almost every recruit carries the flag
 
             run.guildId = ComputeGroupGuild(run.members, run.leaderGuid);
             ResolveInstanceStart(dungeon, run.sx, run.sy, run.sz, run.so);
