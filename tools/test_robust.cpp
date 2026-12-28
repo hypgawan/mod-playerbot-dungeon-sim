@@ -80,6 +80,21 @@ int main()
     y = m; y.sameInstance = false;            CHECK(!LeftBehind(y, 40.f));
     CHECK(StuckLongEnough(120000, 120) && !StuckLongEnough(119999, 120) && !StuckLongEnough(999999, 0));
 
+    // Roster: one healer, then pure DPS, extra tanks / healers only as a fallback.
+    {
+        bool heal = false;
+        std::vector<Role> pool = { {true, false}, {false, false}, {false, true}, {false, true}, {false, false}, {false, false} };
+        std::vector<std::size_t> r = PickRoster(pool, 4, heal);
+        CHECK(heal && r == (std::vector<std::size_t>{ 2, 1, 4, 5 }));   // no second tank, no second healer
+        r = PickRoster(pool, 6, heal);
+        CHECK(r.size() == 6 && r[4] == 0 && r[5] == 3);                  // fallback only once DPS ran out
+        std::vector<Role> noHeal = { {false, false}, {true, false}, {false, false} };
+        r = PickRoster(noHeal, 4, heal);
+        CHECK(!heal && r == (std::vector<std::size_t>{ 0, 2, 1 }));
+        CHECK(PickRoster(pool, 0, heal).empty() && !heal);
+        CHECK(PickRoster({}, 4, heal).empty() && !heal);
+    }
+
     std::puts(g_fail ? "FAILED" : "ALL PASSED");
     return g_fail != 0;
 }

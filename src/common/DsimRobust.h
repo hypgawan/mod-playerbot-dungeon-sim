@@ -6,7 +6,9 @@
 // (see tools/test_robust.cpp).
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
+#include <vector>
 
 namespace DsimRobust
 {
@@ -146,6 +148,32 @@ namespace DsimRobust
     inline bool StuckLongEnough(std::uint32_t stuckMs, std::uint32_t seconds)
     {
         return seconds > 0 && stuckMs >= seconds * 1000u;
+    }
+
+    // Party composition. `Role` is one candidate of the pool (same team and level band as the
+    // tank, the tank itself left out). PickRoster returns the pool indices that fill `slots`:
+    // one healer first, then pure DPS, and extra tanks or healers only when DPS run out (a
+    // second tank in a DPS slot deals little damage). `hasHealer` says whether a healer was found.
+    struct Role
+    {
+        bool tank = false;
+        bool heal = false;
+    };
+    inline std::vector<std::size_t> PickRoster(std::vector<Role> const& pool, std::size_t slots, bool& hasHealer)
+    {
+        std::vector<std::size_t> out;
+        std::vector<bool> taken(pool.size(), false);
+        hasHealer = false;
+        auto take = [&](std::size_t i) { out.push_back(i); taken[i] = true; };
+        for (std::size_t i = 0; i < pool.size() && out.size() < slots; ++i)
+            if (pool[i].heal) { take(i); hasHealer = true; break; }
+        for (std::size_t i = 0; i < pool.size() && out.size() < slots; ++i)
+            if (!taken[i] && !pool[i].tank && !pool[i].heal)
+                take(i);
+        for (std::size_t i = 0; i < pool.size() && out.size() < slots; ++i)
+            if (!taken[i])
+                take(i);
+        return out;
     }
 
     // A guild mission whose bots never came back online is dropped `expireDays` after it ended

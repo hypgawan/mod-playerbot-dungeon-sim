@@ -182,7 +182,7 @@ public:
         if (TryFormRun())
             handler->SendSysMessage("DungeonSim: launched a run.");
         else
-            handler->SendSysMessage("DungeonSim: could not form a run (need an online tank-spec bot in band).");
+            handler->SendSysMessage("DungeonSim: could not form a run (need online tank-spec and healer-spec bots, plus enough others, in one level band).");
         return true;
     }
 
