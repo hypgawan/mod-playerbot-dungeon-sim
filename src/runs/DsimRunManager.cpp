@@ -405,18 +405,50 @@ namespace PBDSim
             EndRun(run, result);
         }
 
-        // A full wipe of an all-bot party leaves every bot on playerbots' dead engine, where
-        // mod-dungeon-clear's own wipe handling never runs: the clear would stay active over five
-        // corpses until the stall check. Called with each sample. Returns true when the run ended.
-        bool HandleWipe(Run& run, Player* leader, InsideCount const& inside)
+        // The wipe rules only apply to all-bot runs. Sticky: a player who logged out or is
+        // mid-teleport is missed by RunHasRealPlayer, and the run would turn into an all-bot one.
+        bool AllBotRun(Run& run)
         {
-            // Sticky: a player who logged out or is mid-teleport is missed by RunHasRealPlayer, and
-            // the run would turn into an all-bot one for the wipe rule.
             if (run.hadHuman || RunHasRealPlayer(run))
             {
                 run.hadHuman = true;
                 return false;   // the player releases and rezzes; dungeon-clear handles that party
             }
+            return true;
+        }
+
+        std::string WipesText(uint32 n)
+        {
+            return "Wiped (" + std::to_string(n) + (n > 1 ? " wipes)" : " wipe)");
+        }
+
+        // A wipe was counted and the party is on its way back to the entrance.
+        void OnWipeRevived(Run& run, std::string const& what)
+        {
+            ++run.wipes;
+            run.progressMs = 0;   // a fresh start from the entrance, not a stall
+            run.wipeDeadMs = 0;
+            run.stuckMs.assign(run.members.size(), 0);   // everyone stands at the entrance now
+            std::string const note = what + " (" + std::to_string(run.wipes) + " of " +
+                std::to_string(Cfg().MaxWipes) + " allowed): revived at the entrance";
+            Note(run, note);
+            LOG_INFO("module", "[DungeonSim] Run #{} {}: {}.", run.id, run.name, note);
+        }
+
+        void EndOnWipe(Run& run, std::string const& why)
+        {
+            LOG_WARN("module", "[DungeonSim] Run #{} {}: {}; ending it.", run.id, run.name, why);
+            Note(run, "No rewards: the run failed");
+            EndRun(run, why);
+        }
+
+        // A full wipe of an all-bot party leaves every bot on playerbots' dead engine, where
+        // mod-dungeon-clear's own wipe handling never runs: the clear would stay active over five
+        // corpses until the stall check. Called with each sample. Returns true when the run ended.
+        bool HandleWipe(Run& run, Player* leader, InsideCount const& inside)
+        {
+            if (!AllBotRun(run))
+                return false;
             run.wipeDeadMs = (inside.found > 0 && inside.alive == 0) ? run.wipeDeadMs + ClearSampleMs : 0;
             if (!DsimRobust::PartyWiped(inside.found, inside.alive, run.wipeDeadMs, WipeGraceMs))
                 return false;
@@ -430,27 +462,69 @@ namespace PBDSim
                 return true;
             }
 
-            uint32 const wipeNo = run.wipes + 1;
             if (DsimRobust::OnWipe(run.wipes, Cfg().MaxWipes) == DsimRobust::WipeAction::Revive &&
                 DungeonClearControl::RegroupAtEntrance(inside.ref))
             {
-                run.wipes = wipeNo;
-                run.progressMs = 0;   // a fresh start from the entrance, not a stall
-                run.stuckMs.assign(run.members.size(), 0);   // everyone stands at the entrance now
-                std::string const note = "Party wiped (" + std::to_string(wipeNo) + " of " +
-                    std::to_string(Cfg().MaxWipes) + " allowed): revived at the entrance";
-                Note(run, note);
-                LOG_INFO("module", "[DungeonSim] Run #{} {}: {}.", run.id, run.name, note);
+                OnWipeRevived(run, "Party wiped");
                 return false;
             }
 
-            bool const limit = run.wipes >= Cfg().MaxWipes;
-            std::string const why = limit
-                ? "Wiped (" + std::to_string(wipeNo) + (wipeNo > 1 ? " wipes)" : " wipe)")
-                : "Wiped (could not revive at the entrance)";
-            LOG_WARN("module", "[DungeonSim] Run #{} {}: {}; ending it.", run.id, run.name, why);
-            Note(run, "No rewards: the run failed");
-            EndRun(run, why);
+            EndOnWipe(run, run.wipes >= Cfg().MaxWipes ? WipesText(run.wipes + 1)
+                                                       : "Wiped (could not revive at the entrance)");
+            return true;
+        }
+
+        // mod-dungeon-clear stops the clear itself when members died and nobody left alive can
+        // resurrect them (or their rez timed out). In an all-bot run with bosses left, that counts
+        // as a wipe: the dead are revived where they lie on this sample, and the clear is resumed
+        // and regrouped at the entrance on the next one (DungeonClearControl::ResumeAfterWipe needs
+        // a living tank, and dungeon-clear caches "no living tank" for 250 ms). Bots that released
+        // to a graveyard outside the instance are not seen here. Called on a sample where the
+        // clear is not active. Returns true while the run must not finish.
+        bool HandleClearStopped(Run& run, InsideCount const& inside)
+        {
+            bool const pending = run.resumePending;
+            run.resumePending = false;   // set again below only when a revive was just done
+            if (!run.clearStarted || !AllBotRun(run))
+                return false;
+            if (pending)
+            {
+                if (inside.ref && DungeonClearControl::ResumeAfterWipe(inside.ref))
+                {
+                    run.clearActive = true;
+                    OnWipeRevived(run, "Clear stopped with dead bots");
+                    return true;
+                }
+                LOG_WARN("module", "[DungeonSim] Run #{} {}: could not resume the clear after a wipe.",
+                    run.id, run.name);
+                Note(run, "Could not resume the clear after a wipe");
+                return false;   // the normal end; the revived bots go home
+            }
+            if (DsimRobust::RunCleared(run.bossesKilled, run.bossesTotal))
+                return false;
+            if (run.stateMs > Cfg().MaxRunMinutes * MINUTE * IN_MILLISECONDS)
+                return false;   // out of time anyway: the normal (timed out) end
+            if (inside.found == 0 || inside.alive == inside.found)
+                return false;   // stopped with nobody dead: the normal end
+            if (DsimRobust::OnWipe(run.wipes, Cfg().MaxWipes) == DsimRobust::WipeAction::EndRun)
+            {
+                EndOnWipe(run, WipesText(run.wipes + 1));
+                return true;
+            }
+            // Revived where they lie, possibly beside the pack that killed them, and nobody drives
+            // the party until the next sample: every bot inside is also taken out of the fight.
+            for (ObjectGuid const& g : run.members)
+            {
+                Player* m = ObjectAccessor::FindPlayer(g);
+                if (!m || !m->IsInWorld() || m->IsBeingTeleported() || !OnInstanceMap(m, run.mapId) ||
+                    !SameInstance(m, inside.ref) || IsHumanPlayer(m))
+                    continue;
+                ReviveForReturn(m);
+                m->GetThreatMgr().ClearAllThreat();
+                m->CombatStop(true);
+                m->AttackStop();
+            }
+            run.resumePending = true;
             return true;
         }
 
@@ -463,14 +537,22 @@ namespace PBDSim
                 SampleClear(run, leader);
                 run.clearActive = ClearStillActive(run);   // polled with the sample, not every tick
                 UpdateProgressAnchor(run, leader);
-                if (run.clearActive && run.mode == RUN_MODE_REAL)
+                if (run.mode == RUN_MODE_REAL)
                 {
                     InsideCount const inside = CountInside(run, leader);
-                    if (HandleWipe(run, leader, inside))
-                        return;
-                    RescueStuckMembers(run, ClearSampleMs, inside.alive < inside.found);
+                    if (run.clearActive)
+                    {
+                        run.resumePending = false;
+                        if (HandleWipe(run, leader, inside))
+                            return;
+                        RescueStuckMembers(run, ClearSampleMs, inside.alive < inside.found);
+                    }
+                    else if (HandleClearStopped(run, inside) && run.state != RUN_CLEARING)
+                        return;   // ended on the wipe limit
                 }
             }
+            if (run.resumePending)
+                return;   // revived; the clear resumes on the next sample
             run.progressMs += diff;
             bool const active = run.clearActive;
             bool const timedOut = run.stateMs > Cfg().MaxRunMinutes * MINUTE * IN_MILLISECONDS;

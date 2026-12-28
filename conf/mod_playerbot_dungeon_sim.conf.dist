@@ -451,11 +451,13 @@ PlayerbotDungeonSim.Safety.StallMinutes = 20
 
 #
 #    PlayerbotDungeonSim.Safety.MaxWipes
-#        When every bot of an all-bot run is dead inside the dungeon for 30 seconds (a wipe), the
-#        party is revived at the dungeon entrance and the clear goes on. This is how many times that
-#        happens in one run; the next wipe ends the run. Runs with a real player are never revived
-#        this way (mod-dungeon-clear leaves the release and resurrection to the player). 0 = end
-#        the run on the first wipe. Allowed range: 0 to 20.
+#        A wipe in an all-bot run is either every bot dead inside the dungeon for 30 seconds, or
+#        mod-dungeon-clear stopping the clear while bots are dead and bosses are left (for example
+#        when nobody alive can resurrect). The party is then revived at the dungeon entrance and the
+#        clear goes on. This is how many times that happens in one run; the next wipe ends the run.
+#        Runs with a real player are never revived this way (mod-dungeon-clear leaves the release
+#        and resurrection to the player). Bots that released to a graveyard outside the dungeon are
+#        not revived. 0 = end the run on the first wipe. Allowed range: 0 to 20.
 #
 #        Default: 3
 #

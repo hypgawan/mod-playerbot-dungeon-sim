@@ -106,6 +106,7 @@ namespace PBDSim
         std::vector<HomeSnapshot> homes;   // taken when the clear starts
         uint32 wipeDeadMs = 0;        // how long the whole party has been dead inside (wipe check)
         uint32 wipes = 0;             // wipes revived at the entrance so far
+        bool resumePending = false;   // revived after dungeon-clear stopped; resume on the next sample
         std::vector<uint32> stuckMs;  // per member (same index as members): time left behind the tank
         uint32 bossesKilled = 0;      // last sampled boss progress
         uint32 bossesTotal = 0;

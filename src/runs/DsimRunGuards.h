@@ -32,8 +32,9 @@ namespace PBDSim
     // World thread only.
     void RescueStuckMembers(Run& run, uint32 elapsedMs, bool anyMemberDead);
 
-    // Brings a dead bot back to life where it stands (no resurrection sickness, corpse to bones),
-    // so it is not sent home as a corpse. Does nothing for a human or a living bot.
+    // Brings a dead bot back to life where it stands (no resurrection sickness, corpse to bones):
+    // before it is sent home, or before a stopped clear is resumed. Does nothing for a human or a
+    // living bot.
     void ReviveForReturn(Player* p);
 }
 
