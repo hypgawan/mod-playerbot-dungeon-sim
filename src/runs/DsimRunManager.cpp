@@ -67,15 +67,17 @@ namespace PBDSim
             return false;
         }
 
-        // Records each member's homebind when the clear starts (see VetoTeleportOut). A member not
-        // found at that moment is skipped: its homebind is then simply not restored.
+        // Records each bot member's homebind when the clear starts. Playerbots' random teleports
+        // can move it during the run (city branch, even when the teleport itself is vetoed or
+        // skipped); RestoreHomes puts it back before the trip home. A bot not found at that moment
+        // is skipped: its homebind is then simply not restored.
         void SnapshotHomes(Run& run)
         {
             run.homes.clear();
             for (ObjectGuid const& g : run.members)
             {
                 Player* m = ObjectAccessor::FindPlayer(g);
-                if (!m || !m->IsInWorld())
+                if (!m || !m->IsInWorld() || IsHumanPlayer(m))
                     continue;
                 HomeSnapshot h;
                 h.guid = g;
@@ -88,6 +90,33 @@ namespace PBDSim
             }
         }
 
+        // World thread, at the start of the return: the DB write is queued long after playerbots'
+        // own homebind update, so the two cannot land out of order.
+        void RestoreHomes(Run const& run)
+        {
+            for (HomeSnapshot const& h : run.homes)
+            {
+                Player* m = ObjectAccessor::FindPlayer(h.guid);
+                if (!m || !m->IsInWorld())
+                    continue;
+                if (m->m_homebindMapId != h.mapId || m->m_homebindAreaId != h.areaId ||
+                    m->m_homebindX != h.x || m->m_homebindY != h.y || m->m_homebindZ != h.z)
+                    m->SetHomebind(WorldLocation(h.mapId, h.x, h.y, h.z), h.areaId);
+            }
+        }
+
+        // True when a real player of the run stands on `mapId` (the destination of a summon).
+        bool HumanMemberOnMap(Run const& run, uint32 mapId)
+        {
+            for (ObjectGuid const& g : run.members)
+            {
+                Player* m = ObjectAccessor::FindPlayer(g);
+                if (m && m->IsInWorld() && IsHumanPlayer(m) && m->GetMapId() == mapId)
+                    return true;
+            }
+            return false;
+        }
+
         void ReleaseRunBots(Run const& run)
         {
             for (ObjectGuid const& g : run.members)
@@ -97,6 +126,7 @@ namespace PBDSim
         void ReturnAndDisband(Run& run)
         {
             ReleaseRunBots(run);   // free these bots for other activities (incl. world PvP)
+            RestoreHomes(run);     // before SendHome, which reads the homebind
             Group* group = nullptr;
             for (ObjectGuid const& g : run.members)
             {
@@ -444,21 +474,10 @@ namespace PBDSim
             Player* leader = ObjectAccessor::FindPlayer(r.leaderGuid);
             bool const withParty = leader && leader->IsInWorld() && p->GetGroup() &&
                 p->GetGroup() == leader->GetGroup() && SameInstance(p, leader) && OnInstanceMap(p, r.mapId);
-            if (!DsimSafety::ShouldBlockTeleport(true, clearing, RunHasRealPlayer(r), alive, withParty,
-                    destIsRunMap))
+            // A run a human joined: the player may summon the bots to where they stand.
+            if (!DsimSafety::ShouldBlockTeleport(true, clearing, alive, withParty, destIsRunMap,
+                    HumanMemberOnMap(r, destMapId)))
                 return false;
-
-            // Playerbots' random teleports may already have moved the homebind (city branch):
-            // put back the one the bot had when the clear started.
-            for (HomeSnapshot const& h : r.homes)
-            {
-                if (h.guid != guid)
-                    continue;
-                if (p->m_homebindMapId != h.mapId || p->m_homebindAreaId != h.areaId ||
-                    p->m_homebindX != h.x || p->m_homebindY != h.y || p->m_homebindZ != h.z)
-                    p->SetHomebind(WorldLocation(h.mapId, h.x, h.y, h.z), h.areaId);
-                break;
-            }
 
             // Playerbots may retry (scheduled random teleports): one note per bot and minute.
             std::string const note = "Blocked a teleport out of the dungeon for " + p->GetName() +
