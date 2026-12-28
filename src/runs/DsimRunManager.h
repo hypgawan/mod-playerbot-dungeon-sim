@@ -43,6 +43,11 @@ namespace PBDSim
     // Marks the run's bots busy for the other activities (BotActivityRegistry).
     void ReserveRunBots(Run const& run);
 
+    // Called before every teleport (PlayerScript::OnPlayerBeforeTeleport). True when the teleport
+    // must be refused: it would take a living bot out of the dungeon its run is clearing
+    // (DsimSafety::ShouldBlockTeleport). Notes the refusal in the run's timeline.
+    bool VetoTeleportOut(Player* p, uint32 destMapId);
+
     // Advances every run by `diff` ms and drops the runs that have finished returning.
     void Tick(uint32 diff);
 }

@@ -89,6 +89,8 @@ namespace PBDSim
         uint64 progressMs = 0;        // time since the clear started or the last boss died
         bool clearActive = true;      // last IsClearActive answer (refreshed with each sample)
         std::string lastClearCategory;
+        std::string lastVetoNote;     // last "Blocked a teleport" note, to rate-limit repeats
+        uint32 lastVetoNoteSec = 0;
         uint32 bossesKilled = 0;      // last sampled boss progress
         uint32 bossesTotal = 0;
         bool bossBaselineSet = false; // the first sample is a baseline, not a kill

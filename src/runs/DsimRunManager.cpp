@@ -18,6 +18,7 @@
 #include "compat/BotActivityRegistry.h"
 #include "monitoring/DsimMonitor.h"
 #include "rewards/DsimLoot.h"
+#include "safety/DsimSafety.h"
 #include "social/DsimSocial.h"
 
 #include <algorithm>
@@ -397,6 +398,37 @@ namespace PBDSim
             for (ObjectGuid const& g : r.members)
                 if (g == guid)
                     return true;
+        return false;
+    }
+
+    bool VetoTeleportOut(Player* p, uint32 destMapId)
+    {
+        if (!p || !p->IsInWorld())
+            return false;
+        ObjectGuid const guid = p->GetGUID();
+        for (Run& r : g_runs)
+        {
+            if (std::find(r.members.begin(), r.members.end(), guid) == r.members.end())
+                continue;
+            bool const clearing = r.state == RUN_CLEARING && r.mode == RUN_MODE_REAL;
+            bool const alive = p->IsAlive() && !p->HasPlayerFlag(PLAYER_FLAGS_GHOST);
+            if (!DsimSafety::ShouldBlockTeleport(!IsHumanPlayer(p), clearing, alive, OnInstanceMap(p, r.mapId),
+                    destMapId == r.mapId))
+                return false;
+
+            // Playerbots may retry (scheduled random teleports): one note per bot and minute.
+            std::string const note = "Blocked a teleport out of the dungeon for " + p->GetName() +
+                " (to map " + std::to_string(destMapId) + ")";
+            uint32 const nowSec = r.totalMs / IN_MILLISECONDS;
+            if (note != r.lastVetoNote || nowSec >= r.lastVetoNoteSec + 60)
+            {
+                r.lastVetoNote = note;
+                r.lastVetoNoteSec = nowSec;
+                Note(r, note);
+                LOG_INFO("module", "[DungeonSim] Run #{} {}: {}.", r.id, r.name, note);
+            }
+            return true;
+        }
         return false;
     }
 

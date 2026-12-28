@@ -9,6 +9,7 @@
 #include "ScriptMgr.h"
 
 #include "rewards/DsimLoot.h"
+#include "runs/DsimRunManager.h"
 #include "scripts/DsimScripts.h"
 
 // Separate personal-loot lane for prefixed-account support bots participating in
@@ -30,11 +31,28 @@ public:
     }
 };
 
+// Keeps run bots inside the dungeon they are clearing. Playerbots teleports random bots on its
+// own (on level up with Playerbots.AutoTeleportForLevel, scheduled RPG/grind teleports); when the
+// clear's owner leaves the map, mod-dungeon-clear stops the clear and the run fails.
+class PlayerbotDungeonSimTeleportGuardScript : public PlayerScript
+{
+public:
+    PlayerbotDungeonSimTeleportGuardScript()
+        : PlayerScript("PlayerbotDungeonSimTeleportGuardScript", { PLAYERHOOK_ON_BEFORE_TELEPORT }) { }
+
+    bool OnPlayerBeforeTeleport(Player* player, uint32 mapid, float /*x*/, float /*y*/, float /*z*/,
+        float /*orientation*/, uint32 /*options*/, Unit* /*target*/) override
+    {
+        return !PBDSim::VetoTeleportOut(player, mapid);
+    }
+};
+
 void AddSC_mod_playerbot_dungeon_sim()
 {
     AddSC_dsim_world_script();
     AddSC_dsim_command_script();
     new PlayerbotDungeonSimPersonalLootScript();
+    new PlayerbotDungeonSimTeleportGuardScript();
 }
 
 // mod-playerbot-dungeon-sim -> Addmod_playerbot_dungeon_simScripts (called by the
