@@ -213,10 +213,11 @@ configuration file.
 - **Bots kept inside**: while a run is clearing, a living bot of the party cannot be teleported to another map.
   Playerbots moves random bots on its own (for example on level up with `Playerbots.AutoTeleportForLevel`), and
   the clear stops as soon as its leader leaves the dungeon. Each refused teleport is noted in the run's timeline.
-  Not affected: teleports inside the dungeon, dead bots going to a graveyard, a bot that left the group, a teleport
-  to the map where a real player of the run stands (a summon), and the trip home at the end. To move a bot elsewhere
-  with a GM command, stop the run first (`.dngsim stop <runId>`). If playerbots moved a bot's homebind during the run, the
-  one it had when the clear started is put back before the trip home.
+  Not affected: teleports inside the dungeon, dead bots going to a graveyard, a bot that left the group, summons by a
+  real player (`.summon`, a summoning spell or stone, or the playerbots `summon` command next to a player of the run),
+  and the trip home at the end. To move a bot elsewhere with `.tele`, stop the run first (`.dngsim stop <runId>`).
+  If playerbots moved a bot's homebind during the run, the one it had when the clear started is put back when the
+  teleport is refused and again before the trip home (a bot offline at return, or a crash, can keep the moved one).
 - **Stalled clear**: a clear that makes no progress for `Safety.StallMinutes` (default 20) is stopped. Progress is a boss
   kill, or the leader moving at least 20 yards from where it last counted as progress.
 - **Circuit breaker**: after three failed starts in a row (for example the patched mod-dungeon-clear is missing, or

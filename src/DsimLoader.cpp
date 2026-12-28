@@ -40,10 +40,12 @@ public:
     PlayerbotDungeonSimTeleportGuardScript()
         : PlayerScript("PlayerbotDungeonSimTeleportGuardScript", { PLAYERHOOK_ON_BEFORE_TELEPORT }) { }
 
-    bool OnPlayerBeforeTeleport(Player* player, uint32 mapid, float /*x*/, float /*y*/, float /*z*/,
-        float /*orientation*/, uint32 /*options*/, Unit* /*target*/) override
+    bool OnPlayerBeforeTeleport(Player* player, uint32 mapid, float x, float y, float z,
+        float /*orientation*/, uint32 /*options*/, Unit* target) override
     {
-        return !PBDSim::VetoTeleportOut(player, mapid);
+        // Core summons (spell/meeting stone accept, .summon, .groupsummon) pass the summoner.
+        Player* summoner = target ? target->ToPlayer() : nullptr;
+        return !PBDSim::VetoTeleportOut(player, mapid, x, y, z, summoner);
     }
 };
 

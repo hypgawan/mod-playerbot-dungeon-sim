@@ -90,8 +90,21 @@ namespace PBDSim
             }
         }
 
-        // World thread, at the start of the return: the DB write is queued long after playerbots'
-        // own homebind update, so the two cannot land out of order.
+        bool HomeMoved(Player* m, HomeSnapshot const& h)
+        {
+            return m->m_homebindMapId != h.mapId || m->m_homebindAreaId != h.areaId ||
+                m->m_homebindX != h.x || m->m_homebindY != h.y || m->m_homebindZ != h.z;
+        }
+
+        void WriteHome(Player* m, HomeSnapshot const& h)
+        {
+            m->SetHomebind(WorldLocation(h.mapId, h.x, h.y, h.z), h.areaId);
+        }
+
+        // At the start of the return (world thread, at least one tick after any veto), before
+        // SendHome. A homebind already put back at a veto is written again: that first DB write
+        // was queued right behind playerbots' own, and with several character DB workers the two
+        // may have landed out of order. A bot offline at this point keeps whatever the DB holds.
         void RestoreHomes(Run const& run)
         {
             for (HomeSnapshot const& h : run.homes)
@@ -99,19 +112,28 @@ namespace PBDSim
                 Player* m = ObjectAccessor::FindPlayer(h.guid);
                 if (!m || !m->IsInWorld())
                     continue;
-                if (m->m_homebindMapId != h.mapId || m->m_homebindAreaId != h.areaId ||
-                    m->m_homebindX != h.x || m->m_homebindY != h.y || m->m_homebindZ != h.z)
-                    m->SetHomebind(WorldLocation(h.mapId, h.x, h.y, h.z), h.areaId);
+                if (h.rewritten || HomeMoved(m, h))
+                    WriteHome(m, h);
             }
         }
 
-        // True when a real player of the run stands on `mapId` (the destination of a summon).
-        bool HumanMemberOnMap(Run const& run, uint32 mapId)
+        // Distance within which a teleport next to a human member counts as their summon
+        // (playerbots' "summon" command puts the bot at follow distance, without a target).
+        constexpr float SummonRadius = 50.f;
+
+        // True when the teleport is a summon by a real player: the core passed a human as
+        // summoner, or the destination is right next to a human member of the run. Being on the
+        // same continent is not enough: a human who died or walked out stands on the continent
+        // that playerbots' random teleports aim at.
+        bool SummonedByHuman(Run const& run, uint32 mapId, float x, float y, float z, Player* summoner)
         {
+            if (summoner && IsHumanPlayer(summoner))
+                return true;
             for (ObjectGuid const& g : run.members)
             {
                 Player* m = ObjectAccessor::FindPlayer(g);
-                if (m && m->IsInWorld() && IsHumanPlayer(m) && m->GetMapId() == mapId)
+                if (m && m->IsInWorld() && IsHumanPlayer(m) && m->GetMapId() == mapId &&
+                    m->GetExactDist(x, y, z) <= SummonRadius)
                     return true;
             }
             return false;
@@ -453,7 +475,7 @@ namespace PBDSim
         return false;
     }
 
-    bool VetoTeleportOut(Player* p, uint32 destMapId)
+    bool VetoTeleportOut(Player* p, uint32 destMapId, float x, float y, float z, Player* summoner)
     {
         if (!p || !p->IsInWorld())
             return false;
@@ -474,10 +496,23 @@ namespace PBDSim
             Player* leader = ObjectAccessor::FindPlayer(r.leaderGuid);
             bool const withParty = leader && leader->IsInWorld() && p->GetGroup() &&
                 p->GetGroup() == leader->GetGroup() && SameInstance(p, leader) && OnInstanceMap(p, r.mapId);
-            // A run a human joined: the player may summon the bots to where they stand.
             if (!DsimSafety::ShouldBlockTeleport(true, clearing, alive, withParty, destIsRunMap,
-                    HumanMemberOnMap(r, destMapId)))
+                    SummonedByHuman(r, destMapId, x, y, z, summoner)))
                 return false;
+
+            // Playerbots' city teleport sets the homebind before teleporting: put the clear-start
+            // one back now (survives a later logout or crash), and again at return (RestoreHomes).
+            for (HomeSnapshot& h : r.homes)
+            {
+                if (h.guid != guid)
+                    continue;
+                if (HomeMoved(p, h))
+                {
+                    WriteHome(p, h);
+                    h.rewritten = true;
+                }
+                break;
+            }
 
             // Playerbots may retry (scheduled random teleports): one note per bot and minute.
             std::string const note = "Blocked a teleport out of the dungeon for " + p->GetName() +

@@ -46,7 +46,8 @@ namespace PBDSim
     // Called before every teleport (PlayerScript::OnPlayerBeforeTeleport). True when the teleport
     // must be refused: it would take a living bot out of the dungeon its run is clearing
     // (DsimSafety::ShouldBlockTeleport). Notes the refusal in the run's timeline.
-    bool VetoTeleportOut(Player* p, uint32 destMapId);
+    // `summoner`: the player the core passes as teleport target (summons), or null.
+    bool VetoTeleportOut(Player* p, uint32 destMapId, float x, float y, float z, Player* summoner);
 
     // Advances every run by `diff` ms and drops the runs that have finished returning.
     void Tick(uint32 diff);

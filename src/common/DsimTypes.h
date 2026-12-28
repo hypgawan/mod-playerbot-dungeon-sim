@@ -67,6 +67,7 @@ namespace PBDSim
         uint32 mapId = 0;
         uint16 areaId = 0;
         float x = 0.f, y = 0.f, z = 0.f;
+        bool rewritten = false;   // restored at a veto: written again at return (DB write order)
     };
 
     struct Run

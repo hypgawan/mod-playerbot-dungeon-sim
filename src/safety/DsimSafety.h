@@ -63,12 +63,12 @@ namespace DsimSafety
     // group and in the leader's instance) and going to another map, is blocked. This holds in a
     // run a human joined too: playerbots still moves the group leader there.
     // Allowed: same-map moves (every dungeon-clear teleport), ghosts going to a graveyard, humans,
-    // a bot that left the party (the core ejects it from the instance), a teleport to the map a
-    // human member of the run stands on (a summon), and the end-of-run trip home (returning phase).
+    // a bot that left the party (the core ejects it from the instance), a summon by a real player
+    // (core summoner, or a destination next to a human member), and the end-of-run trip home.
     inline bool ShouldBlockTeleport(bool isBot, bool inClearingRealRun, bool alive, bool withParty,
-        bool destIsRunMap, bool humanMemberOnDest)
+        bool destIsRunMap, bool summonedByHuman)
     {
-        return isBot && inClearingRealRun && alive && withParty && !destIsRunMap && !humanMemberOnDest;
+        return isBot && inClearingRealRun && alive && withParty && !destIsRunMap && !summonedByHuman;
     }
 
     // A journal row older than `maxAgeDays` is dropped (bots that never log in again). 0 = never.
