@@ -97,6 +97,57 @@ namespace DsimRobust
         return stallMinutes > 0 && msSinceProgress > std::uint64_t(stallMinutes) * 60u * 1000u;
     }
 
+    // What to do once an all-bot party has been fully dead for the grace period. `wipesSoFar`
+    // counts the earlier wipes of this run that were revived.
+    enum class WipeAction { Revive, EndRun };
+    inline WipeAction OnWipe(std::uint32_t wipesSoFar, std::uint32_t maxWipes)
+    {
+        return wipesSoFar < maxWipes ? WipeAction::Revive : WipeAction::EndRun;
+    }
+
+    // A wipe is called once nobody of the party is alive inside the instance for `graceMs`
+    // (a self-resurrection, soulstone or ankh, comes back within a few ticks). `found` is the number
+    // of members found inside: with none found (everyone mid-teleport) nothing can be decided.
+    inline bool PartyWiped(std::uint32_t found, std::uint32_t alive, std::uint32_t deadMs, std::uint32_t graceMs)
+    {
+        return found > 0 && alive == 0 && deadMs >= graceMs;
+    }
+
+    // Whether the stuck-member check may count time at all this sample: the tank (the clear's
+    // owner) is usable and not fighting, the clear is not paused or in a pull or fight, and nobody
+    // is dead (the rezzer may legitimately walk far from the tank to a body).
+    struct StuckGate
+    {
+        bool enabled = false;
+        bool anchorUsable = false;   // alive, in world, not teleporting, flying or riding
+        bool anchorEngaged = false;  // has a victim or attackers
+        bool clearBusy = false;      // paused, pulling or fighting, per dungeon-clear
+        bool anyMemberDead = false;
+    };
+    inline bool StuckClockRuns(StuckGate const& g)
+    {
+        return g.enabled && g.anchorUsable && !g.anchorEngaged && !g.clearBusy && !g.anyMemberDead;
+    }
+
+    // A member counts as left behind when it is a living bot in the tank's instance, can be moved
+    // (not riding, charmed or teleporting) and stands farther than `maxYards` from the tank.
+    struct StuckMember
+    {
+        bool isBot = false;
+        bool movable = false;
+        bool sameInstance = false;
+        float distYards = 0.0f;
+    };
+    inline bool LeftBehind(StuckMember const& m, float maxYards)
+    {
+        return m.isBot && m.movable && m.sameInstance && m.distYards > maxYards;
+    }
+
+    inline bool StuckLongEnough(std::uint32_t stuckMs, std::uint32_t seconds)
+    {
+        return seconds > 0 && stuckMs >= seconds * 1000u;
+    }
+
     // A guild mission whose bots never came back online is dropped `expireDays` after it ended
     // (deleted characters would otherwise keep it, and their reservation, forever). 0 = never.
     inline bool MissionExpired(std::uint32_t endsAt, std::uint32_t now, std::uint32_t expireDays)

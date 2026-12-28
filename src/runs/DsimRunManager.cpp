@@ -166,9 +166,11 @@ namespace PBDSim
                     continue;
                 if (!group && m->GetGroup())
                     group = m->GetGroup();
-                if (Cfg().ReturnToCityOnEnd && run.mode == RUN_MODE_REAL && m->IsInWorld() && !m->IsBeingTeleported())
+                if (run.mode == RUN_MODE_REAL && m->IsInWorld() && !m->IsBeingTeleported())
                 {
-                    SendHome(m);   // hearthstone location first, faction capital as the fallback
+                    ReviveForReturn(m);   // a dead bot is not sent home as a corpse
+                    if (Cfg().ReturnToCityOnEnd)
+                        SendHome(m);      // hearthstone location first, faction capital as the fallback
                 }
             }
             if (group)
@@ -191,7 +193,38 @@ namespace PBDSim
             return present;
         }
 
+        // Who of the party is inside the run's instance: the leader's copy, or the copy of the first
+        // member found on the run's map when the leader is not there. Ghosts count as dead.
+        struct InsideCount
+        {
+            Player* ref = nullptr;
+            uint32 found = 0;
+            uint32 alive = 0;
+        };
+
+        InsideCount CountInside(Run const& run, Player* leader)
+        {
+            InsideCount c;
+            if (leader && leader->IsInWorld() && OnInstanceMap(leader, run.mapId))
+                c.ref = leader;
+            for (ObjectGuid const& g : run.members)
+            {
+                Player* m = ObjectAccessor::FindPlayer(g);
+                if (!m || !m->IsInWorld() || m->IsBeingTeleported() || !OnInstanceMap(m, run.mapId))
+                    continue;
+                if (!c.ref)
+                    c.ref = m;
+                if (m != c.ref && !SameInstance(m, c.ref))
+                    continue;
+                ++c.found;
+                if (m->IsAlive() && !m->HasPlayerFlag(PLAYER_FLAGS_GHOST))
+                    ++c.alive;
+            }
+            return c;
+        }
+
         constexpr uint32 LeaderGraceMs = 10000;
+        constexpr uint32 WipeGraceMs = 30000;     // whole party dead this long = a wipe
         constexpr uint32 GuardIntervalMs = 5000;   // HoldRandomBotUpdates cadence
         constexpr float StallMoveYards = 20.0f;   // moving this far from the anchor counts as progress
 
@@ -352,6 +385,75 @@ namespace PBDSim
             }
         }
 
+        // The end of a clear that stopped (or must stop) on its own terms: pays a fully cleared
+        // instance, ends the run with the result.
+        void FinishClear(Run& run, Player* leader, bool timedOut)
+        {
+            // One last read: the final boss may have died since the previous sample.
+            SampleClear(run, leader);
+            // Only a fully cleared instance is paid. A run that ended any other way (wipe, timeout,
+            // clear stopped) gets nothing; the outcome says why.
+            if (run.clearStarted)
+            {
+                if (DsimRobust::RunCleared(run.bossesKilled, run.bossesTotal))
+                    AwardRun(run);
+                else
+                    Note(run, "No rewards: not every boss was killed");
+            }
+            std::string const result = DescribeResult(run, timedOut);
+            LOG_INFO("module", "[DungeonSim] Run #{} {} finished: {}.", run.id, run.name, result);
+            EndRun(run, result);
+        }
+
+        // A full wipe of an all-bot party leaves every bot on playerbots' dead engine, where
+        // mod-dungeon-clear's own wipe handling never runs: the clear would stay active over five
+        // corpses until the stall check. Called with each sample. Returns true when the run ended.
+        bool HandleWipe(Run& run, Player* leader, InsideCount const& inside)
+        {
+            // Sticky: a player who logged out or is mid-teleport is missed by RunHasRealPlayer, and
+            // the run would turn into an all-bot one for the wipe rule.
+            if (run.hadHuman || RunHasRealPlayer(run))
+            {
+                run.hadHuman = true;
+                return false;   // the player releases and rezzes; dungeon-clear handles that party
+            }
+            run.wipeDeadMs = (inside.found > 0 && inside.alive == 0) ? run.wipeDeadMs + ClearSampleMs : 0;
+            if (!DsimRobust::PartyWiped(inside.found, inside.alive, run.wipeDeadMs, WipeGraceMs))
+                return false;
+            run.wipeDeadMs = 0;
+
+            // The last boss may have died with the party: then the run is a success.
+            SampleClear(run, leader);
+            if (DsimRobust::RunCleared(run.bossesKilled, run.bossesTotal))
+            {
+                FinishClear(run, leader, false);
+                return true;
+            }
+
+            uint32 const wipeNo = run.wipes + 1;
+            if (DsimRobust::OnWipe(run.wipes, Cfg().MaxWipes) == DsimRobust::WipeAction::Revive &&
+                DungeonClearControl::RegroupAtEntrance(inside.ref))
+            {
+                run.wipes = wipeNo;
+                run.progressMs = 0;   // a fresh start from the entrance, not a stall
+                run.stuckMs.assign(run.members.size(), 0);   // everyone stands at the entrance now
+                std::string const note = "Party wiped (" + std::to_string(wipeNo) + " of " +
+                    std::to_string(Cfg().MaxWipes) + " allowed): revived at the entrance";
+                Note(run, note);
+                LOG_INFO("module", "[DungeonSim] Run #{} {}: {}.", run.id, run.name, note);
+                return false;
+            }
+
+            bool const limit = run.wipes >= Cfg().MaxWipes;
+            std::string const why = limit
+                ? "Wiped (" + std::to_string(wipeNo) + (wipeNo > 1 ? " wipes)" : " wipe)")
+                : "Wiped (could not revive at the entrance)";
+            LOG_WARN("module", "[DungeonSim] Run #{} {}: {}; ending it.", run.id, run.name, why);
+            Note(run, "No rewards: the run failed");
+            EndRun(run, why);
+            return true;
+        }
+
         void AdvanceClearing(Run& run, Player* leader, uint32 diff)
         {
             run.sampleMs += diff;
@@ -361,6 +463,13 @@ namespace PBDSim
                 SampleClear(run, leader);
                 run.clearActive = ClearStillActive(run);   // polled with the sample, not every tick
                 UpdateProgressAnchor(run, leader);
+                if (run.clearActive && run.mode == RUN_MODE_REAL)
+                {
+                    InsideCount const inside = CountInside(run, leader);
+                    if (HandleWipe(run, leader, inside))
+                        return;
+                    RescueStuckMembers(run, ClearSampleMs, inside.alive < inside.found);
+                }
             }
             run.progressMs += diff;
             bool const active = run.clearActive;
@@ -395,22 +504,7 @@ namespace PBDSim
                 }
             }
             if (!active || timedOut)
-            {
-                // One last read: the final boss may have died since the previous sample.
-                SampleClear(run, leader);
-                // Only a fully cleared instance is paid. A run that ended any other way (wipe, timeout,
-                // clear stopped) gets nothing; the outcome says why.
-                if (run.clearStarted)
-                {
-                    if (DsimRobust::RunCleared(run.bossesKilled, run.bossesTotal))
-                        AwardRun(run);
-                    else
-                        Note(run, "No rewards: not every boss was killed");
-                }
-                std::string const result = DescribeResult(run, timedOut);
-                LOG_INFO("module", "[DungeonSim] Run #{} {} finished: {}.", run.id, run.name, result);
-                EndRun(run, result);
-            }
+                FinishClear(run, leader, timedOut);
         }
 
         void AdvanceSimming(Run& run)

@@ -448,3 +448,41 @@ PlayerbotDungeonSim.Safety.Recovery.StrayWindowMinutes = 10
 #
 
 PlayerbotDungeonSim.Safety.StallMinutes = 20
+
+#
+#    PlayerbotDungeonSim.Safety.MaxWipes
+#        When every bot of an all-bot run is dead inside the dungeon for 30 seconds (a wipe), the
+#        party is revived at the dungeon entrance and the clear goes on. This is how many times that
+#        happens in one run; the next wipe ends the run. Runs with a real player are never revived
+#        this way (mod-dungeon-clear leaves the release and resurrection to the player). 0 = end
+#        the run on the first wipe. Allowed range: 0 to 20.
+#
+#        Default: 3
+#
+
+PlayerbotDungeonSim.Safety.MaxWipes = 3
+
+#
+#    PlayerbotDungeonSim.Safety.StuckMemberSeconds
+#        A bot of the run that stays alive but farther than StuckMemberYards from the tank for this
+#        many seconds is teleported back to the tank, its combat and loot target cleared (a bot
+#        stuck on a mob it cannot reach or on loot, the party waiting for it). This only backs up
+#        mod-dungeon-clear's own stranded-member recovery, so it waits longer. It never runs while
+#        the tank is fighting or while a party member is dead, and never moves a real player or a
+#        bot on a vehicle. 0 = off.
+#
+#        Default: 120
+#
+
+PlayerbotDungeonSim.Safety.StuckMemberSeconds = 120
+
+#
+#    PlayerbotDungeonSim.Safety.StuckMemberYards
+#        Distance from the tank past which a bot counts as left behind (see StuckMemberSeconds).
+#        Kept above mod-dungeon-clear's DungeonClear.PartyMaxSpread (25) so a bot it is still
+#        waiting for in the normal way is not moved. Allowed range: 30 to 200.
+#
+#        Default: 40
+#
+
+PlayerbotDungeonSim.Safety.StuckMemberYards = 40

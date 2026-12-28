@@ -49,6 +49,9 @@ namespace PBDSim
             Bound("PersonalLoot.Range", s.PersonalLootRange, 10.0f, 500.0f);
             Bound("Safety.ShutdownRecallSeconds", s.ShutdownRecallSeconds, 0u, 3600u);
             Bound("Safety.StallMinutes", s.StallMinutes, 0u, 240u);
+            Bound("Safety.MaxWipes", s.MaxWipes, 0u, 20u);
+            Bound("Safety.StuckMemberSeconds", s.StuckMemberSeconds, 0u, 3600u);
+            Bound("Safety.StuckMemberYards", s.StuckMemberYards, 30.0f, 200.0f);
             Bound("Safety.Recovery.StrayWindowMinutes", s.StrayWindowMinutes, 1u, 120u);
             Bound("GuildMissions.ExpireDays", s.MissionExpireDays, 0u, 365u);
             // A stall limit longer than the run cap could never fire.
@@ -118,6 +121,9 @@ namespace PBDSim
         s.StrayBotsOnStartup = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.Safety.Recovery.StrayBotsOnStartup", true);
         s.StrayWindowMinutes = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Safety.Recovery.StrayWindowMinutes", 10);
         s.StallMinutes = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Safety.StallMinutes", 20);
+        s.MaxWipes = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Safety.MaxWipes", 3);
+        s.StuckMemberSeconds = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Safety.StuckMemberSeconds", 120);
+        s.StuckMemberYards = sConfigMgr->GetOption<float>("PlayerbotDungeonSim.Safety.StuckMemberYards", 40.0f);
         s.MissionExpireDays = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.GuildMissions.ExpireDays", 7);
         InvalidateContentCaches();   // re-read the gate and template tables on the next pick (`.reload config`)
         if (s.ProgressionPolicy != 0 && !PbDsimIp::IsCompiledIn())

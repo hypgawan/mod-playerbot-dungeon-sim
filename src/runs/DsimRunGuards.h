@@ -22,6 +22,19 @@ namespace PBDSim
     // and a bear druid only reaches that rank at level 22. For a tank druid of a run, spend the
     // points on the bear template now (reset + bear), so playerbots finds no free point left.
     void KeepRunTankDruidBear(Player* p);
+
+    // Backs up mod-dungeon-clear's stranded-member recovery. Called with each clear sample
+    // (`elapsedMs` since the previous one). A living bot left farther than Safety.StuckMemberYards
+    // from the clear's owner for Safety.StuckMemberSeconds is taken out of combat, its target and
+    // loot target dropped, and teleported next to the owner. The clock only runs while the owner
+    // is alive, not fighting, the clear is not paused / pulling / fighting and nobody is dead
+    // (`anyMemberDead`, inside the instance); it holds otherwise. Never moves a human or a rider.
+    // World thread only.
+    void RescueStuckMembers(Run& run, uint32 elapsedMs, bool anyMemberDead);
+
+    // Brings a dead bot back to life where it stands (no resurrection sickness, corpse to bones),
+    // so it is not sent home as a corpse. Does nothing for a human or a living bot.
+    void ReviveForReturn(Player* p);
 }
 
 #endif

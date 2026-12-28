@@ -68,6 +68,9 @@ namespace PBDSim
         bool   StrayBotsOnStartup = true;      // after a start, send bots found alone in dungeons home
         uint32 StrayWindowMinutes = 10;        // ... during this long after the start
         uint32 StallMinutes = 20;              // end a clear in which no boss died for this long (0 = off)
+        uint32 MaxWipes = 3;                   // all-bot party revived at the entrance this many times (0 = never)
+        uint32 StuckMemberSeconds = 120;       // bring back a bot left far from the tank this long (0 = off)
+        float  StuckMemberYards = 40.0f;       // ... farther than this
 
         // ---- social / LFG ----
         bool   AnnounceLfgChat = true;         // bots post in the LFG channel when forming

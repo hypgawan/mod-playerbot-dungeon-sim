@@ -55,6 +55,31 @@ int main()
     CHECK(MovedEnough(20.0f, 20.0f) && !MovedEnough(19.9f, 20.0f));
     CHECK(!HomebindUsable(0.f, 0.f, 0.f) && HomebindUsable(-8833.f, 628.f, 94.f));
 
+    // Wipes: MaxWipes revives, the next one ends the run; 0 ends on the first.
+    CHECK(OnWipe(0, 3) == WipeAction::Revive && OnWipe(2, 3) == WipeAction::Revive);
+    CHECK(OnWipe(3, 3) == WipeAction::EndRun && OnWipe(0, 0) == WipeAction::EndRun);
+    CHECK(PartyWiped(5, 0, 30000, 30000) && !PartyWiped(5, 0, 29999, 30000));
+    CHECK(!PartyWiped(5, 1, 60000, 30000));   // someone still alive
+    CHECK(!PartyWiped(0, 0, 60000, 30000));   // nobody found: no verdict
+
+    StuckGate g;
+    g.enabled = true; g.anchorUsable = true;
+    CHECK(StuckClockRuns(g));
+    StuckGate x = g; x.enabled = false;       CHECK(!StuckClockRuns(x));
+    x = g; x.anchorUsable = false;            CHECK(!StuckClockRuns(x));
+    x = g; x.anchorEngaged = true;            CHECK(!StuckClockRuns(x));
+    x = g; x.clearBusy = true;                CHECK(!StuckClockRuns(x));
+    x = g; x.anyMemberDead = true;            CHECK(!StuckClockRuns(x));
+
+    StuckMember m;
+    m.isBot = true; m.movable = true; m.sameInstance = true; m.distYards = 88.f;
+    CHECK(LeftBehind(m, 40.f));
+    StuckMember y = m; y.distYards = 40.f;    CHECK(!LeftBehind(y, 40.f));
+    y = m; y.isBot = false;                   CHECK(!LeftBehind(y, 40.f));   // never a human
+    y = m; y.movable = false;                 CHECK(!LeftBehind(y, 40.f));   // rider, charmed
+    y = m; y.sameInstance = false;            CHECK(!LeftBehind(y, 40.f));
+    CHECK(StuckLongEnough(120000, 120) && !StuckLongEnough(119999, 120) && !StuckLongEnough(999999, 0));
+
     std::puts(g_fail ? "FAILED" : "ALL PASSED");
     return g_fail != 0;
 }

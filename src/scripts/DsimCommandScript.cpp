@@ -244,6 +244,7 @@ public:
             if (g->AddMember(p))
             {
                 r.members.push_back(p->GetGUID());
+                r.hadHuman = true;
                 handler->PSendSysMessage("DungeonSim: joined run #{} ({}).", r.id, r.name);
                 return true;
             }

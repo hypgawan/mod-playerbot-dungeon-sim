@@ -1,6 +1,8 @@
 #include "runs/DsimRunGuards.h"
 
 #include "Log.h"
+#include "LootObjectStack.h"
+#include "MotionMaster.h"
 #include "ObjectAccessor.h"
 #include "Player.h"
 #include "PlayerbotAI.h"
@@ -8,10 +10,17 @@
 #include "PlayerbotFactory.h"
 #include "Playerbots.h"
 
+// Public API of the patched mod-dungeon-clear (DescribeClear).
+#include "DungeonClearControl.h"
+
+#include "common/DsimConfig.h"
 #include "common/DsimPlayerUtil.h"
+#include "common/DsimRobust.h"
 #include "runs/DsimRunManager.h"
 
 #include <algorithm>
+#include <cmath>
+#include <string>
 
 namespace PBDSim
 {
@@ -20,6 +29,65 @@ namespace PBDSim
         constexpr uint32 SpellThickHideRank3 = 16931;   // playerbots' bear/cat test (SPELL_DRUID_THICK_HIDE)
         constexpr uint8 DruidCatCheckLevel = 20;        // playerbots checks it from this level on
         constexpr uint32 BearPremadeSlot = 1;           // playerbots hard-codes [1] bear and [3] cat for druids
+
+        constexpr uint32 SpellSpiritOfRedemption = 27827;   // must come off before a resurrection
+
+        // The clear's owner (the tank dungeon-clear elected), found through any member of the run.
+        // Fills `busy` when dungeon-clear says the run is paused, pulling or fighting.
+        Player* FindClearOwner(Run const& run, bool& busy)
+        {
+            busy = false;
+            for (ObjectGuid const& g : run.members)
+            {
+                Player* m = ObjectAccessor::FindPlayer(g);
+                if (!m || !m->IsInWorld())
+                    continue;
+                DungeonClearControl::ClearSnapshot snap;
+                if (!DungeonClearControl::DescribeClear(m, snap) || !snap.found)
+                    continue;
+                busy = snap.paused || snap.state == "pulling" || snap.state == "fighting_boss" ||
+                    snap.state == "fighting_trash";
+                for (ObjectGuid const& o : run.members)
+                {
+                    Player* owner = ObjectAccessor::FindPlayer(o);
+                    if (owner && owner->IsInWorld() && owner->GetName() == snap.ownerName)
+                        return owner;
+                }
+                return nullptr;
+            }
+            return nullptr;
+        }
+
+        bool Movable(Player* p)
+        {
+            return !p->IsBeingTeleported() && !p->IsInFlight() && !p->GetVehicle() && !p->IsCharmed() &&
+                p->GetCharmGUID().IsEmpty();
+        }
+
+        // Ends whatever holds the bot where it is, then moves it beside the owner. Same reset as
+        // dungeon-clear's own relocations (threat, combat, target), plus playerbots' loot target and
+        // loot list: a bot stuck on loot would otherwise walk straight back to the corpse.
+        void BringBack(Player* m, Player* owner, uint32 index)
+        {
+            m->GetThreatMgr().ClearAllThreat();
+            m->CombatStop(true);
+            m->AttackStop();
+            m->SetTarget();
+            if (PlayerbotAI* ai = GET_PLAYERBOT_AI(m))
+            {
+                ai->Reset();   // current target, loot target, last spell, back to the non-combat engine
+                if (AiObjectContext* ctx = ai->GetAiObjectContext())
+                    if (LootObjectStack* loot = ctx->GetValue<LootObjectStack*>("available loot")->Get())
+                        loot->Clear();
+            }
+            // Fanned out around the owner, like dungeon-clear's stranded recovery.
+            float const angle = owner->GetOrientation() + float(index) * 0.7f;
+            float const off = 1.5f + 0.5f * float(index);
+            m->GetMotionMaster()->Clear();
+            m->NearTeleportTo(owner->GetPositionX() + std::cos(angle) * off,
+                owner->GetPositionY() + std::sin(angle) * off, owner->GetPositionZ(), m->GetOrientation(),
+                /*casting*/ false, /*vehicleTeleport*/ false, /*withPet*/ true);
+        }
 
         // True when the player belongs to a real run that still drives it (not returning).
         bool InActiveRealRun(ObjectGuid guid)
@@ -61,5 +129,69 @@ namespace PBDSim
         PlayerbotFactory::InitTalentsBySpecNo(p, int(specNo), /*reset*/ true);
         LOG_INFO("module", "[DungeonSim] Kept run tank {} (druid, level {}) on the bear talent template.",
             p->GetName(), p->GetLevel());
+    }
+
+    void RescueStuckMembers(Run& run, uint32 elapsedMs, bool anyMemberDead)
+    {
+        if (run.stuckMs.size() != run.members.size())
+            run.stuckMs.assign(run.members.size(), 0);
+
+        DsimRobust::StuckGate gate;
+        gate.enabled = Cfg().StuckMemberSeconds > 0;
+        gate.anyMemberDead = anyMemberDead;
+        Player* owner = nullptr;
+        if (gate.enabled)
+            owner = FindClearOwner(run, gate.clearBusy);
+        if (owner)
+        {
+            gate.anchorUsable = owner->IsAlive() && !owner->HasPlayerFlag(PLAYER_FLAGS_GHOST) &&
+                OnInstanceMap(owner, run.mapId) && Movable(owner);
+            // Engagement, not the combat flag: a hostile area aura flags a party with nothing aggroed.
+            gate.anchorEngaged = owner->GetVictim() || !owner->getAttackers().empty();
+        }
+        if (!DsimRobust::StuckClockRuns(gate))
+            return;   // the timers hold: a fight or a rez does not reset them, nor add to them
+
+        uint32 moved = 0;
+        for (std::size_t i = 0; i < run.members.size(); ++i)
+        {
+            Player* m = ObjectAccessor::FindPlayer(run.members[i]);
+            DsimRobust::StuckMember sm;
+            if (m && m != owner && m->IsInWorld())
+            {
+                sm.isBot = !IsHumanPlayer(m);
+                sm.movable = m->IsAlive() && !m->HasPlayerFlag(PLAYER_FLAGS_GHOST) && Movable(m);
+                sm.sameInstance = OnInstanceMap(m, run.mapId) && SameInstance(m, owner);
+                if (sm.sameInstance)
+                    sm.distYards = owner->GetDistance(m);
+            }
+            if (!DsimRobust::LeftBehind(sm, Cfg().StuckMemberYards))
+            {
+                run.stuckMs[i] = 0;
+                continue;
+            }
+            run.stuckMs[i] += elapsedMs;
+            if (!DsimRobust::StuckLongEnough(run.stuckMs[i], Cfg().StuckMemberSeconds))
+                continue;
+            run.stuckMs[i] = 0;
+
+            float const dist = sm.distYards;
+            BringBack(m, owner, moved++);
+            std::string const note = "Brought " + m->GetName() + " back to " + owner->GetName() + " (left " +
+                std::to_string(int(dist)) + " yd behind, " + std::to_string(Cfg().StuckMemberSeconds) + " s outside fights)";
+            Note(run, note);
+            LOG_INFO("module", "[DungeonSim] Run #{} {}: {}.", run.id, run.name, note);
+        }
+    }
+
+    void ReviveForReturn(Player* p)
+    {
+        if (!p || !p->IsInWorld() || IsHumanPlayer(p))
+            return;
+        if (p->IsAlive() && !p->HasPlayerFlag(PLAYER_FLAGS_GHOST))
+            return;
+        p->RemoveAurasDueToSpell(SpellSpiritOfRedemption);
+        p->ResurrectPlayer(1.0f, /*applySickness*/ false);
+        p->SpawnCorpseBones();
     }
 }

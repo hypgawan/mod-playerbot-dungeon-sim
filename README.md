@@ -163,6 +163,13 @@ The module never leaves bots stuck in a dungeon, and never moves a real player.
   all-bot run. The module switches that off for the bots of a run.
 - **Tank druids stay bears**: from level 20, playerbots' level-up talent pick turns a bear druid into a cat until it
   has Thick Hide rank 3 (level 22). A tank druid that levels up during a run is kept on the bear template.
+- **Wipes**: when every bot of an all-bot run is dead for 30 seconds, the party is revived at the dungeon entrance and
+  the clear goes on, up to `Safety.MaxWipes` times (3 by default); the next wipe ends the run. A run with a real
+  player is left to mod-dungeon-clear and the player.
+- **Bots left behind**: a bot that stays more than `Safety.StuckMemberYards` (40) from the tank for
+  `Safety.StuckMemberSeconds` (120) is taken out of combat and teleported to the tank. This backs up
+  mod-dungeon-clear's own recovery; it waits while the tank fights or someone is dead.
+- **Dead bots at the end** are revived before they are sent home.
 - **Bad settings**: out-of-range values are corrected at load, with a warning in the log.
 
 The settings are under *Shutdown and crash safety* in the config file.
@@ -210,7 +217,7 @@ GBM|MDETAIL_END|<missionId>
 with `<totalSeconds>|<dungeonId>`.
 
 **mod-dungeon-clear API** used by this module (`DungeonClearControl.h` in the fork):
-`StartAutonomousClear`, `IsClearActive`, `DescribeClear`.
+`StartAutonomousClear`, `IsClearActive`, `DescribeClear`, `RegroupAtEntrance`.
 
 ## Credits and license
 

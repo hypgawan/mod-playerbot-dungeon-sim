@@ -86,6 +86,7 @@ namespace PBDSim
         uint32 totalMs = 0;
         bool clearStarted = false;
         bool midAnnounced = false;   // re-advertised once mid-staging
+        bool hadHuman = false;       // a real player was ever part of the run (sticky: not undone by a logout)
 
         // ---- monitoring (read by `.dngsim status <id>`; never changes behaviour) ----
         DsimMon::Timeline timeline;   // notable events, oldest dropped
@@ -103,6 +104,9 @@ namespace PBDSim
         std::string lastVetoNote;     // last "Blocked a teleport" note, to rate-limit repeats
         uint32 lastVetoNoteSec = 0;
         std::vector<HomeSnapshot> homes;   // taken when the clear starts
+        uint32 wipeDeadMs = 0;        // how long the whole party has been dead inside (wipe check)
+        uint32 wipes = 0;             // wipes revived at the entrance so far
+        std::vector<uint32> stuckMs;  // per member (same index as members): time left behind the tank
         uint32 bossesKilled = 0;      // last sampled boss progress
         uint32 bossesTotal = 0;
         bool bossBaselineSet = false; // the first sample is a baseline, not a kill
