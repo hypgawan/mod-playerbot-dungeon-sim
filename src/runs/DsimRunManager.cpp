@@ -6,6 +6,7 @@
 #include "ObjectAccessor.h"
 #include "Player.h"
 #include "PlayerbotAI.h"
+#include "PlayerbotAIConfig.h"
 #include "Playerbots.h"
 #include "Random.h"
 #include "WorldSession.h"
@@ -101,10 +102,12 @@ namespace PBDSim
             m->SetHomebind(WorldLocation(h.mapId, h.x, h.y, h.z), h.areaId);
         }
 
-        // At the start of the return (world thread, at least one tick after any veto), before
-        // SendHome. A homebind already put back at a veto is written again: that first DB write
-        // was queued right behind playerbots' own, and with several character DB workers the two
-        // may have landed out of order. A bot offline at this point keeps whatever the DB holds.
+        // At the start of the return (world thread), before SendHome. A homebind already put back
+        // at a veto is written again: that first DB write was queued right behind playerbots' own,
+        // and with several character DB workers the two may have landed out of order. Normally at
+        // least one tick separates a veto from this rewrite; a shutdown recall or module disable
+        // (EndRun then Tick in one update) can make it the same update, so with more than one
+        // worker the order is still not guaranteed there. A bot offline now keeps the DB value.
         void RestoreHomes(Run const& run)
         {
             for (HomeSnapshot const& h : run.homes)
@@ -117,9 +120,14 @@ namespace PBDSim
             }
         }
 
-        // Distance within which a teleport next to a human member counts as their summon
-        // (playerbots' "summon" command puts the bot at follow distance, without a target).
-        constexpr float SummonRadius = 50.f;
+        // Distance within which a teleport next to a human member counts as their summon.
+        // Playerbots' "summon" command passes no target and puts the bot at FollowDistance
+        // (1.5 yd by default) from the player. Kept tight: random teleports aim at inns, hubs and
+        // bankers, where a human who left the dungeon may well be standing.
+        float SummonRadius()
+        {
+            return std::max(5.f, sPlayerbotAIConfig.FollowDistance + 3.f);
+        }
 
         // True when the teleport is a summon by a real player: the core passed a human as
         // summoner, or the destination is right next to a human member of the run. Being on the
@@ -133,7 +141,7 @@ namespace PBDSim
             {
                 Player* m = ObjectAccessor::FindPlayer(g);
                 if (m && m->IsInWorld() && IsHumanPlayer(m) && m->GetMapId() == mapId &&
-                    m->GetExactDist(x, y, z) <= SummonRadius)
+                    m->GetExactDist(x, y, z) <= SummonRadius())
                     return true;
             }
             return false;

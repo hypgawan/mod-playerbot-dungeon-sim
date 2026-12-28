@@ -215,7 +215,7 @@ configuration file.
   the clear stops as soon as its leader leaves the dungeon. Each refused teleport is noted in the run's timeline.
   Not affected: teleports inside the dungeon, dead bots going to a graveyard, a bot that left the group, summons by a
   real player (`.summon`, a summoning spell or stone, or the playerbots `summon` command next to a player of the run),
-  and the trip home at the end. To move a bot elsewhere with `.tele`, stop the run first (`.dngsim stop <runId>`).
+  and the trip home at the end. To move a bot elsewhere with `.tele` or `.recall`, stop the run first (`.dngsim stop <runId>`).
   If playerbots moved a bot's homebind during the run, the one it had when the clear started is put back when the
   teleport is refused and again before the trip home (a bot offline at return, or a crash, can keep the moved one).
 - **Stalled clear**: a clear that makes no progress for `Safety.StallMinutes` (default 20) is stopped. Progress is a boss
