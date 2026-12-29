@@ -43,6 +43,7 @@ namespace PBDSim
         uint8 maxLevel = 0;
         uint8 groupSize = DefaultGroupSize;
         float ex = 0.f, ey = 0.f, ez = 0.f, eo = 0.f;  // outdoor entrance (fallback only)
+        uint32 instanceTrigger = 0;  // areatrigger_teleport ID of this wing's entrance; 0 = the map's first
     };
 
     enum RunState : uint8

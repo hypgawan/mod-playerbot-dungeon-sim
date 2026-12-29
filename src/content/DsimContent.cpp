@@ -103,10 +103,14 @@ namespace PBDSim
             g_templatesLoaded = true;
             QueryResult res = WorldDatabase.Query(
                 "SELECT id, name, map_id, min_level, max_level, group_size, "
-                "entrance_x, entrance_y, entrance_z, entrance_o, is_raid "
+                "entrance_x, entrance_y, entrance_z, entrance_o, is_raid, instance_areatrigger "
                 "FROM playerbot_dungeon_template");
             if (!res)
+            {
+                LOG_ERROR("module", "[DungeonSim] No dungeon template loaded: playerbot_dungeon_template is empty or "
+                    "its columns are out of date (are the module's world DB updates applied?). No run can form.");
                 return;
+            }
             do
             {
                 Field* f = res->Fetch();
@@ -122,6 +126,7 @@ namespace PBDSim
                 r.d.ez = f[8].Get<float>();
                 r.d.eo = f[9].Get<float>();
                 r.isRaid = f[10].Get<bool>();
+                r.d.instanceTrigger = f[11].Get<uint32>();
                 g_templates.push_back(std::move(r));
             } while (res->NextRow());
             LOG_INFO("module", "[DungeonSim] {} dungeon templates cached.", g_templates.size());
@@ -254,13 +259,28 @@ namespace PBDSim
     // Resolve a landing spot INSIDE the instance map. Prefer the real instance
     // start from areatrigger_teleport (coords on the dungeon map); fall back to
     // the template's stored coords on the same map if none is registered.
+    // Maps holding several wings (Scarlet Monastery, Dire Maul) have one row per
+    // wing: the template names its own (instance_areatrigger). Otherwise the
+    // map's lowest ID is used, so the choice does not depend on the DB's row order.
     void ResolveInstanceStart(DungeonTemplate const& d, float& x, float& y, float& z, float& o)
     {
         x = d.ex; y = d.ey; z = d.ez; o = d.eo;
-        QueryResult at = WorldDatabase.Query(
-            "SELECT target_position_x, target_position_y, target_position_z, target_orientation "
-            "FROM areatrigger_teleport WHERE target_map = {} LIMIT 1",
-            d.mapId);
+        QueryResult at;
+        if (d.instanceTrigger)
+        {
+            at = WorldDatabase.Query(
+                "SELECT target_position_x, target_position_y, target_position_z, target_orientation "
+                "FROM areatrigger_teleport WHERE ID = {} AND target_map = {}",
+                d.instanceTrigger, d.mapId);
+            if (!at)
+                LOG_WARN("module", "[DungeonSim] {}: instance_areatrigger {} is not an areatrigger_teleport "
+                    "row of map {}; using the map's first entrance.", d.name, d.instanceTrigger, d.mapId);
+        }
+        if (!at)
+            at = WorldDatabase.Query(
+                "SELECT target_position_x, target_position_y, target_position_z, target_orientation "
+                "FROM areatrigger_teleport WHERE target_map = {} ORDER BY ID LIMIT 1",
+                d.mapId);
         if (!at)
             return;
         Field* f = at->Fetch();

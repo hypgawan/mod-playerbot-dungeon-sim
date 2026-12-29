@@ -21,7 +21,8 @@ namespace PBDSim
     // False when the progression gate (table playerbot_dungeon_progression_gate) holds this map back.
     bool IsAllowedByProgression(uint32 mapId);
 
-    // The landing spot inside the instance: the areatrigger target of the map, else the template's coords.
+    // The landing spot inside the instance: the template's own areatrigger (instance_areatrigger), else the
+    // map's first one, else the template's coords.
     void ResolveInstanceStart(DungeonTemplate const& d, float& x, float& y, float& z, float& o);
 
     // The non-raid template `id`, if it exists, is enabled and passes the progression gate.
