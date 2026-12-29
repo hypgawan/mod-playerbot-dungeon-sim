@@ -50,6 +50,10 @@ PlayerbotDungeonSim.MinBotLevel = 15
 #
 #    PlayerbotDungeonSim.LevelBandWidth
 #        Max level difference between the tank and any groupmate it pulls.
+#        Also used when playerbots re-levels a bot during a run
+#        (Playerbots.LevelBrackets or Playerbots.ResetBotLevel): a member that ends up more than
+#        this many levels under the dungeon's minimum level ends a dungeon run,
+#        or is dropped from a raid sim.
 #        Default: 4
 #
 PlayerbotDungeonSim.LevelBandWidth = 4

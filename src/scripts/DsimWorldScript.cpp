@@ -1,5 +1,6 @@
 // World hooks: config load and the per-tick driver (guild missions, recovery, runs, formation).
 
+#include "Config.h"
 #include "Log.h"
 #include "ScriptMgr.h"
 #include "World.h"
@@ -28,6 +29,7 @@ public:
         if (Cfg().Enable)
             LOG_INFO("module", "[DungeonSim] Autonomous mode enabled (handoff to mod-dungeon-clear). "
                 "Requires DungeonClear.AllowAutonomousBotRuns = 1.");
+        WarnLevelBrackets();
     }
 
     void OnUpdate(uint32 diff) override
@@ -60,6 +62,19 @@ public:
     }
 
 private:
+    // Read from the raw config: on the first load playerbots has not parsed its own settings yet.
+    static void WarnLevelBrackets()
+    {
+        if (!Cfg().Enable)
+            return;
+        for (char const* key : { "Playerbots.LevelBrackets.Enabled", "Playerbots.ResetBotLevel.Enabled" })
+            if (sConfigMgr->GetOption<bool>(key, false, false))
+                LOG_WARN("module", "[DungeonSim] {} = 1: playerbots re-levels random bots (new gear and spec) even "
+                    "in the middle of a dungeon run. A run left under the dungeon's level, or without a tank or a "
+                    "healer, is ended (\"Aborted: playerbots re-...\"). Set it to 0, or see the README (Safety).",
+                    key);
+    }
+
     // Loads the open missions once, then pays the finished ones every second.
     void UpdateGuildMissions(uint32 diff)
     {

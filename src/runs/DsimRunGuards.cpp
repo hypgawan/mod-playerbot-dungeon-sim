@@ -20,7 +20,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <mutex>
 #include <string>
+#include <vector>
 
 namespace PBDSim
 {
@@ -29,6 +32,10 @@ namespace PBDSim
         constexpr uint32 SpellThickHideRank3 = 16931;   // playerbots' bear/cat test (SPELL_DRUID_THICK_HIDE)
         constexpr uint8 DruidCatCheckLevel = 20;        // playerbots checks it from this level on
         constexpr uint32 BearPremadeSlot = 1;           // playerbots hard-codes [1] bear and [3] cat for druids
+
+        constexpr std::size_t MaxQueuedRerolls = 512;
+        std::mutex g_rerollMutex;
+        std::vector<LevelReroll> g_rerolls;   // guarded by g_rerollMutex
 
         constexpr uint32 SpellSpiritOfRedemption = 27827;   // must come off before a resurrection
 
@@ -129,6 +136,28 @@ namespace PBDSim
         PlayerbotFactory::InitTalentsBySpecNo(p, int(specNo), /*reset*/ true);
         LOG_INFO("module", "[DungeonSim] Kept run tank {} (druid, level {}) on the bear talent template.",
             p->GetName(), p->GetLevel());
+    }
+
+    void QueueLevelReroll(Player* p, uint8 oldLevel)
+    {
+        if (!p || !DsimRobust::IsLevelReroll(oldLevel, p->GetLevel()))
+            return;   // normal level ups, the common case on map threads, stop here
+        if (IsHumanPlayer(p))
+            return;
+        // Which run the bot is in is decided on the world thread (TakeLevelRerolls' caller): the
+        // runs are not read here. A bracket pass re-rolls a few dozen bots at most; the cap only
+        // bounds the queue while nothing drains it (module disabled).
+        std::lock_guard<std::mutex> lock(g_rerollMutex);
+        if (g_rerolls.size() < MaxQueuedRerolls)
+            g_rerolls.push_back({ p->GetGUID(), p->GetName(), oldLevel, p->GetLevel() });
+    }
+
+    std::vector<LevelReroll> TakeLevelRerolls()
+    {
+        std::vector<LevelReroll> out;
+        std::lock_guard<std::mutex> lock(g_rerollMutex);
+        out.swap(g_rerolls);
+        return out;
     }
 
     void RescueStuckMembers(Run& run, uint32 elapsedMs, bool anyMemberDead)

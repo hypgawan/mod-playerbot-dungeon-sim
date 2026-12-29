@@ -609,6 +609,112 @@ namespace PBDSim
             run.id = 0;  // flag for removal by the caller
         }
 
+        std::string LevelText(LevelReroll const& r)
+        {
+            return r.name + " (" + std::to_string(r.oldLevel) + " -> " + std::to_string(r.newLevel) + ")";
+        }
+
+        // Who of a real run can still tank and heal, read after a re-roll (it picks a random spec).
+        DsimRobust::PartyCheck CheckRunRoles(Run const& run)
+        {
+            uint32 missing = 0, tanks = 0, healers = 0;
+            for (ObjectGuid const& g : run.members)
+            {
+                Player* m = ObjectAccessor::FindPlayer(g);
+                if (!m || !m->IsInWorld() || m->IsBeingTeleported())
+                {
+                    ++missing;
+                    continue;
+                }
+                BotRole const role = RoleOf(m);
+                tanks += role == BotRole::Tank ? 1u : 0u;
+                healers += role == BotRole::Healer ? 1u : 0u;
+            }
+            return DsimRobust::CheckPartyRoles(missing, tanks, healers);
+        }
+
+        // Playerbots rebuilds random bots at another level, with new gear and a random spec, even in
+        // an all-bot group inside a dungeon (QueueLevelReroll): Playerbots.LevelBrackets moves bots
+        // between brackets, Playerbots.ResetBotLevel on a level up. A 5-man left with members far
+        // under the dungeon's level, or without a tank or a healer, only wipes until the wipe limit:
+        // the run ends at once. A sim run is offscreen: it drops the members under the level (an
+        // unfit leader ends it). A run with a real player only gets notes: the player decides.
+        void ApplyLevelRerolls()
+        {
+            std::vector<LevelReroll> const rerolls = TakeLevelRerolls();
+            if (rerolls.empty())
+                return;
+            for (Run& run : g_runs)
+            {
+                if (run.state == RUN_RETURNING)
+                    continue;
+                std::string names;
+                std::vector<LevelReroll const*> unfit;
+                for (LevelReroll const& r : rerolls)
+                {
+                    if (std::find(run.members.begin(), run.members.end(), r.guid) == run.members.end())
+                        continue;
+                    names += (names.empty() ? "" : ", ") + LevelText(r);
+                    if (!DsimRobust::FitsRunLevel(r.newLevel, run.minLevel, Cfg().LevelBandWidth))
+                        unfit.push_back(&r);
+                }
+                if (names.empty())
+                    continue;
+
+                LOG_WARN("module", "[DungeonSim] Run #{} {} (level {}+): playerbots re-leveled {} "
+                    "(Playerbots.LevelBrackets or Playerbots.ResetBotLevel).",
+                    run.id, run.name, uint32(run.minLevel), names);
+                Note(run, "Playerbots re-leveled " + names);
+
+                if (run.hadHuman || RunHasRealPlayer(run))
+                {
+                    run.hadHuman = true;
+                    continue;   // the player's party: never ended for this
+                }
+
+                if (run.mode == RUN_MODE_SIM)
+                {
+                    if (unfit.empty())
+                        continue;
+                    bool leaderUnfit = false;
+                    std::string dropped;
+                    for (LevelReroll const* r : unfit)
+                    {
+                        leaderUnfit = leaderUnfit || r->guid == run.leaderGuid;
+                        dropped += (dropped.empty() ? "" : ", ") + r->name;
+                    }
+                    if (leaderUnfit)
+                    {
+                        EndRun(run, "Aborted: playerbots re-leveled the leader under the raid's level");
+                        continue;
+                    }
+                    for (LevelReroll const* r : unfit)
+                    {
+                        run.members.erase(std::remove(run.members.begin(), run.members.end(), r->guid),
+                            run.members.end());
+                        BotActivity::Release(r->guid.GetCounter());
+                    }
+                    Note(run, "Dropped, under the raid's level now: " + dropped);
+                    continue;
+                }
+
+                if (!unfit.empty())
+                {
+                    Note(run, "No rewards: members are under the dungeon's level now");
+                    EndRun(run, "Aborted: playerbots re-leveled " + names);
+                    continue;
+                }
+                DsimRobust::PartyCheck const roles = CheckRunRoles(run);
+                if (roles == DsimRobust::PartyCheck::End)
+                {
+                    Note(run, "No rewards: the re-roll left the party without a tank or a healer");
+                    EndRun(run, "Aborted: playerbots re-rolled the party's tank or healer");
+                }
+                else if (roles == DsimRobust::PartyCheck::Unknown)
+                    Note(run, "Could not check the party's tank and healer (a member is away)");
+            }
+        }
+
         // One world tick of a run. The leader check runs first, in every state: when it ends the
         // run, the run goes through RUN_RETURNING in this same tick. So the staging, entering and
         // clearing steps only ever run with the leader in world.
@@ -771,6 +877,7 @@ namespace PBDSim
 
     void Tick(uint32 diff)
     {
+        ApplyLevelRerolls();   // before the runs advance: an ended run returns in this same tick
         for (Run& run : g_runs)
             AdvanceRun(run, diff);
 

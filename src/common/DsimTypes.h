@@ -76,6 +76,7 @@ namespace PBDSim
         uint32 dungeonId = 0;
         std::string name;
         uint32 mapId = 0;
+        uint8 minLevel = 0;      // the content's minimum level (level re-roll check)
         float sx = 0.f, sy = 0.f, sz = 0.f, so = 0.f;  // instance-start landing
         ObjectGuid leaderGuid;
         std::vector<ObjectGuid> members;

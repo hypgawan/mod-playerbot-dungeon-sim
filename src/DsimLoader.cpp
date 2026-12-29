@@ -35,7 +35,8 @@ public:
 // Guards run bots against playerbots' own random-bot maintenance. Teleports: playerbots moves
 // random bots on its own (on level up with Playerbots.AutoTeleportForLevel, scheduled RPG/grind
 // teleports); when the clear's owner leaves the map, mod-dungeon-clear stops the clear and the run
-// fails. Level up: a tank druid could be reset to the cat talent template.
+// fails. Level up: a tank druid could be reset to the cat talent template. Level re-roll:
+// Playerbots.LevelBrackets rebuilds random bots at another level, even in the middle of a dungeon.
 class PlayerbotDungeonSimRunGuardScript : public PlayerScript
 {
 public:
@@ -43,9 +44,11 @@ public:
         : PlayerScript("PlayerbotDungeonSimRunGuardScript",
             { PLAYERHOOK_ON_BEFORE_TELEPORT, PLAYERHOOK_ON_LEVEL_CHANGED }) { }
 
-    // Runs before the bot AI handles the level-up packet (see KeepRunTankDruidBear).
-    void OnPlayerLevelChanged(Player* player, uint8 /*oldLevel*/) override
+    // Runs before the bot AI handles the level-up packet (see KeepRunTankDruidBear). Also fires
+    // when playerbots rebuilds a bot at another level (QueueLevelReroll).
+    void OnPlayerLevelChanged(Player* player, uint8 oldLevel) override
     {
+        PBDSim::QueueLevelReroll(player, oldLevel);
         PBDSim::KeepRunTankDruidBear(player);
     }
 

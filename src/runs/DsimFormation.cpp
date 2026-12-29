@@ -106,6 +106,7 @@ namespace PBDSim
             run.dungeonId = dungeon.id;
             run.name = dungeon.name;
             run.mapId = dungeon.mapId;
+            run.minLevel = dungeon.minLevel;
             run.leaderGuid = leader->GetGUID();
             run.members.push_back(leader->GetGUID());
 
@@ -163,6 +164,7 @@ namespace PBDSim
             run.dungeonId = raid.id;
             run.name = raid.name;
             run.mapId = raid.mapId;
+            run.minLevel = raid.minLevel;
             run.leaderGuid = leader->GetGUID();
             for (Cand* c : chosen)
                 if (c->player && c->player->IsInWorld())

@@ -6,6 +6,9 @@
 
 #include "common/DsimTypes.h"
 
+#include <string>
+#include <vector>
+
 class Player;
 
 namespace PBDSim
@@ -22,6 +25,23 @@ namespace PBDSim
     // and a bear druid only reaches that rank at level 22. For a tank druid of a run, spend the
     // points on the bear template now (reset + bear), so playerbots finds no free point left.
     void KeepRunTankDruidBear(Player* p);
+
+    // A level change of a run bot that is not a normal level up (DsimRobust::IsLevelReroll).
+    struct LevelReroll
+    {
+        ObjectGuid guid;
+        std::string name;
+        uint8 oldLevel = 0;
+        uint8 newLevel = 0;
+    };
+
+    // Called from PlayerScript::OnPlayerLevelChanged, from any thread (experience level ups run on
+    // map threads, playerbots' level brackets on the world thread, in the middle of rebuilding the
+    // bot). Only queues the change: TakeLevelRerolls hands it to the run manager on the next tick.
+    void QueueLevelReroll(Player* p, uint8 oldLevel);
+
+    // The re-rolls queued since the previous call. World thread only.
+    std::vector<LevelReroll> TakeLevelRerolls();
 
     // Backs up mod-dungeon-clear's stranded-member recovery. Called with each clear sample
     // (`elapsedMs` since the previous one). A living bot left farther than Safety.StuckMemberYards

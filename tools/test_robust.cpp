@@ -95,6 +95,30 @@ int main()
         CHECK(PickRoster({}, 4, heal).empty() && !heal);
     }
 
+    // Level re-rolls (run #11: four bots of a level 55+ LBRS party rebuilt at 41-47 mid-clear).
+    CHECK(!IsLevelReroll(59, 60));    // normal level up
+    CHECK(!IsLevelReroll(60, 60));
+    CHECK(IsLevelReroll(60, 41));     // bracket move down
+    CHECK(IsLevelReroll(58, 45));
+    CHECK(IsLevelReroll(20, 22));     // several levels at once
+    CHECK(IsLevelReroll(1, 60));
+    CHECK(!IsLevelReroll(254, 255));  // no overflow at the top of uint8
+
+    CHECK(FitsRunLevel(55, 55, 4));
+    CHECK(FitsRunLevel(51, 55, 4));   // boundary: formation lets a member sit 4 under the tank
+    CHECK(!FitsRunLevel(50, 55, 4));
+    CHECK(!FitsRunLevel(41, 55, 4));
+    CHECK(FitsRunLevel(60, 55, 4));   // over-levelled is fine
+    CHECK(!FitsRunLevel(54, 55, 0));  // band 0: the minimum itself
+    CHECK(FitsRunLevel(1, 55, 80));   // the widest band the config allows
+
+    CHECK(CheckPartyRoles(0, 1, 1) == PartyCheck::Keep);
+    CHECK(CheckPartyRoles(2, 1, 1) == PartyCheck::Keep);      // roles present: missing members do not matter
+    CHECK(CheckPartyRoles(0, 1, 0) == PartyCheck::End);       // healer re-rolled into DPS
+    CHECK(CheckPartyRoles(0, 0, 1) == PartyCheck::End);       // tank re-rolled into DPS
+    CHECK(CheckPartyRoles(0, 0, 0) == PartyCheck::End);
+    CHECK(CheckPartyRoles(1, 1, 0) == PartyCheck::Unknown);   // the healer may be the one mid-teleport
+
     std::puts(g_fail ? "FAILED" : "ALL PASSED");
     return g_fail != 0;
 }

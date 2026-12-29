@@ -176,6 +176,34 @@ namespace DsimRobust
         return out;
     }
 
+    // A level change that is not a normal level up. Experience grants levels one at a time; a drop,
+    // or a jump of several levels, is playerbots rebuilding the bot (Playerbots.LevelBrackets moves
+    // random bots between level brackets, even inside a dungeon, with new gear and talents).
+    inline bool IsLevelReroll(std::uint8_t oldLevel, std::uint8_t newLevel)
+    {
+        return newLevel < oldLevel || newLevel > oldLevel + 1u;
+    }
+
+    // Whether a member still fits the content its run was formed for: no more than `bandWidth`
+    // levels under the content's minimum level, the same spread formation allows around the tank.
+    // Over-levelled members always fit.
+    inline bool FitsRunLevel(std::uint8_t level, std::uint8_t contentMinLevel, std::uint32_t bandWidth)
+    {
+        return std::uint32_t(level) + bandWidth >= contentMinLevel;
+    }
+
+    // A re-rolled bot also gets a random new spec, so a party whose members all still fit the level
+    // may have lost its tank or its healer. Counted over the members found in the world, with roles
+    // read after the re-roll (one role each). With nobody missing the answer is final; with a member
+    // offline or mid-teleport a missing role may be that member's, so nothing is decided.
+    enum class PartyCheck { Keep, End, Unknown };
+    inline PartyCheck CheckPartyRoles(std::uint32_t missing, std::uint32_t tanks, std::uint32_t healers)
+    {
+        if (tanks > 0 && healers > 0)
+            return PartyCheck::Keep;
+        return missing > 0 ? PartyCheck::Unknown : PartyCheck::End;
+    }
+
     // A guild mission whose bots never came back online is dropped `expireDays` after it ended
     // (deleted characters would otherwise keep it, and their reservation, forever). 0 = never.
     inline bool MissionExpired(std::uint32_t endsAt, std::uint32_t now, std::uint32_t expireDays)

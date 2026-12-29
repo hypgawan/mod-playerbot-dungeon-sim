@@ -89,6 +89,7 @@ Then rebuild (step 2). New settings appear in the `.conf.dist` files: copy the o
 |---|---|
 | Build error: `DungeonClearControl.h: No such file`, or `unresolved external symbol DungeonClearControl::...` | The jrad7 version of mod-dungeon-clear is installed. Replace it with [this fork](https://github.com/hypgawan/mod-dungeon-clear) (step 1). |
 | Runs form (`staging in city`) but never reach `clear started` | `DungeonClear.AllowAutonomousBotRuns` is not `1`, or `mod_dungeon_clear.conf` was not created (steps 3 and 4). After three failed starts the log shows a warning naming the cause, and new runs pause for a while. |
+| A party wipes again and again in a dungeon above most of its members' level, or runs end with `Aborted: playerbots re-...` | `Playerbots.LevelBrackets.Enabled = 1` or `Playerbots.ResetBotLevel.Enabled = 1` in `playerbots.conf` re-levels bots during runs. Set them to `0`. |
 | No `[DungeonSim]` line at all, or `.dngsim` is an unknown command | The module was not built in: run CMake again and rebuild (step 2). Also check that `PlayerbotDungeonSim.Enable = 1`. |
 
 ## Features
@@ -167,6 +168,12 @@ The module never leaves bots stuck in a dungeon, and never moves a real player.
   nobody alive can resurrect the dead, the party is revived at the dungeon entrance and the clear goes on, up to
   `Safety.MaxWipes` times (3 by default); the next wipe ends the run. A run with a real player is left to
   mod-dungeon-clear and the player.
+- **Bots re-leveled by playerbots**: `Playerbots.LevelBrackets.Enabled` and `Playerbots.ResetBotLevel.Enabled` (both off
+  by default) make playerbots rebuild random bots at another level, with new gear and a random spec, even in the middle
+  of an all-bot dungeon run. Such a run is ended at once (`Aborted: playerbots re-...`) instead of wiping until the
+  wipe limit when a member ends up more than `LevelBandWidth` levels under the dungeon's minimum level, or when the
+  party is left without a tank or a healer. A raid sim drops the members under its level. A run with a real player
+  only gets a timeline note. Keep both options off for steady runs: the module warns at startup when one is on.
 - **Party make-up**: a dungeon party is a tank, a healer and DPS. A second tank or healer only fills a slot when no
   DPS is free, and no party leaves without a healer.
 - **Bots left behind**: a bot that stays more than `Safety.StuckMemberYards` (40) from the tank for
