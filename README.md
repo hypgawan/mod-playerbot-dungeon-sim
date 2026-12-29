@@ -173,7 +173,8 @@ The module never leaves bots stuck in a dungeon, and never moves a real player.
   of an all-bot dungeon run. Such a run is ended at once (`Aborted: playerbots re-...`) instead of wiping until the
   wipe limit when a member ends up more than `LevelBandWidth` levels under the dungeon's minimum level, or when the
   party is left without a tank or a healer. A raid sim drops the members under its level. A run with a real player
-  only gets a timeline note. Keep both options off for steady runs: the module warns at startup when one is on.
+  only gets a timeline note. A rebuild to the same level, or exactly one level up, cannot be told from a normal
+  level up and is not caught. Keep both options off for steady runs: the module warns at startup when one is on.
 - **Party make-up**: a dungeon party is a tank, a healer and DPS. A second tank or healer only fills a slot when no
   DPS is free, and no party leaves without a healer.
 - **Bots left behind**: a bot that stays more than `Safety.StuckMemberYards` (40) from the tank for

@@ -614,6 +614,13 @@ namespace PBDSim
             return r.name + " (" + std::to_string(r.oldLevel) + " -> " + std::to_string(r.newLevel) + ")";
         }
 
+        // Ends the run for a re-roll, with the same log line as the other failed endings.
+        void AbortOnReroll(Run& run, std::string const& why)
+        {
+            LOG_WARN("module", "[DungeonSim] Run #{} {}: {}; ending it.", run.id, run.name, why);
+            EndRun(run, why);
+        }
+
         // Who of a real run can still tank and heal, read after a re-roll (it picks a random spec).
         DsimRobust::PartyCheck CheckRunRoles(Run const& run)
         {
@@ -685,7 +692,7 @@ namespace PBDSim
                     }
                     if (leaderUnfit)
                     {
-                        EndRun(run, "Aborted: playerbots re-leveled the leader under the raid's level");
+                        AbortOnReroll(run, "Aborted: playerbots re-leveled the leader under the raid's level");
                         continue;
                     }
                     for (LevelReroll const* r : unfit)
@@ -701,14 +708,14 @@ namespace PBDSim
                 if (!unfit.empty())
                 {
                     Note(run, "No rewards: members are under the dungeon's level now");
-                    EndRun(run, "Aborted: playerbots re-leveled " + names);
+                    AbortOnReroll(run, "Aborted: playerbots re-leveled " + names);
                     continue;
                 }
                 DsimRobust::PartyCheck const roles = CheckRunRoles(run);
                 if (roles == DsimRobust::PartyCheck::End)
                 {
                     Note(run, "No rewards: the re-roll left the party without a tank or a healer");
-                    EndRun(run, "Aborted: playerbots re-rolled the party's tank or healer");
+                    AbortOnReroll(run, "Aborted: playerbots re-rolled the party's tank or healer");
                 }
                 else if (roles == DsimRobust::PartyCheck::Unknown)
                     Note(run, "Could not check the party's tank and healer (a member is away)");
