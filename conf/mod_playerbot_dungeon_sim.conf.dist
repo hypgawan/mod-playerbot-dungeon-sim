@@ -80,9 +80,10 @@ PlayerbotDungeonSim.MemberLevelsBelowTankFloor = 2
 
 #
 #    PlayerbotDungeonSim.MinGroupSize
-#        Minimum party size (including the tank) required to launch a run. A run
-#        always needs at least one real tank-spec bot; this sets how many total
-#        must be present. Lower = more runs but thinner parties.
+#        Smallest party (including the tank) a run carries on with. A dungeon run
+#        always starts as a full tank / healer / DPS party; this is how many bots must
+#        get inside before the enter timeout, and the number of members still online
+#        below which a run is ended. A raid sim needs this many free bots to start.
 #        Default: 3
 #
 PlayerbotDungeonSim.MinGroupSize = 3

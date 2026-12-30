@@ -20,7 +20,7 @@ namespace PBDSim
         uint32 LevelBandWidth = 4;             // max level spread between tank and a groupmate
         uint32 TankLevelsBelowMax = 3;         // a dungeon's tank: at least its max level minus this (never under its min)
         uint32 MemberLevelsBelowTankFloor = 2; // the other members: at least the tank's floor minus this
-        uint32 MinGroupSize = 3;               // need at least this many (incl. tank) to launch
+        uint32 MinGroupSize = 3;               // smallest party a run carries on with (incl. tank); raid sims: to start
         float  EntranceSpread = 4.0f;          // yards of scatter at the instance start
         uint32 EnterTimeoutSeconds = 60;       // give up assembling inside after this
         uint32 MaxRunMinutes = 45;             // hard cap on a clear before we recall the party
