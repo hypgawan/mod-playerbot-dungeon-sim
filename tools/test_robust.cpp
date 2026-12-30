@@ -77,6 +77,15 @@ int main()
     CHECK(!StallReportDue(30u * 60000u, 20, 20));         // not below the stall limit: the end report covers it
     CHECK(!StallReportDue(30u * 60000u, 30, 20));
 
+    CHECK(!StallRecoveryDue(60u * 60000u, 0, 60, 0, 2));       // recovery off
+    CHECK(!StallRecoveryDue(15u * 60000u - 1, 15, 60, 0, 2));  // not yet
+    CHECK(StallRecoveryDue(15u * 60000u, 15, 60, 0, 2));
+    CHECK(StallRecoveryDue(15u * 60000u, 15, 60, 1, 2));
+    CHECK(!StallRecoveryDue(15u * 60000u, 15, 60, 2, 2));      // used up
+    CHECK(!StallRecoveryDue(15u * 60000u, 15, 60, 0, 0));
+    CHECK(StallRecoveryDue(15u * 60000u, 15, 0, 0, 2));        // stall limit off
+    CHECK(!StallRecoveryDue(30u * 60000u, 20, 20, 0, 2));      // the stall limit ends the run first
+
     CHECK(!MissionExpired(1000, 500, 7));
     CHECK(!MissionExpired(1000, 1000 + 6 * 86400, 7));
     CHECK(MissionExpired(1000, 1000 + 7 * 86400, 7));

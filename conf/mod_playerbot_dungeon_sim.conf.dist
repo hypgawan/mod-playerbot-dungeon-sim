@@ -489,6 +489,32 @@ PlayerbotDungeonSim.Safety.StallMinutes = 20
 PlayerbotDungeonSim.Safety.StallReportMinutes = 10
 
 #
+#    PlayerbotDungeonSim.Safety.StallRecoverMinutes
+#        A clear of an all-bot party that makes no progress for this many minutes (same definition as
+#        StallMinutes) is restarted from the instance entrance instead of waiting for StallMinutes: every
+#        bot of the run's instance is taken out of combat, its target is dropped, the dead are revived,
+#        and the party is teleported to the entrance, where the clear goes on. This frees a party stuck
+#        on a pathing loop or waiting on a bot that stays behind with a target it never attacks. Not a
+#        wipe: MaxWipes is not used. Skipped while a bot of the party has an attacker (a fight in
+#        progress). Not done for a run with a real player. 0 = off. Ignored when not below StallMinutes
+#        (when StallMinutes is on).
+#
+#        Default: 15
+#
+
+PlayerbotDungeonSim.Safety.StallRecoverMinutes = 15
+
+#
+#    PlayerbotDungeonSim.Safety.MaxStallRecoveries
+#        How many times StallRecoverMinutes may restart one run from the entrance. A party that stalls
+#        again after the last restart is ended by StallMinutes.
+#
+#        Default: 2
+#
+
+PlayerbotDungeonSim.Safety.MaxStallRecoveries = 2
+
+#
 #    PlayerbotDungeonSim.Safety.MaxWipes
 #        A wipe in an all-bot run is either every bot dead inside the dungeon for 30 seconds, or
 #        mod-dungeon-clear stopping the clear while bots are dead and bosses are left (for example

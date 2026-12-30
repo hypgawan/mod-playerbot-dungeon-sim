@@ -528,6 +528,48 @@ namespace PBDSim
             return true;
         }
 
+        // A party with an attacker is fighting: a long fight is not a stall to cut short.
+        bool PartyUnderAttack(Run const& run, Player* ref)
+        {
+            for (ObjectGuid const& g : run.members)
+            {
+                Player* m = ObjectAccessor::FindPlayer(g);
+                if (m && m->IsInWorld() && OnInstanceMap(m, run.mapId) && SameInstance(m, ref) &&
+                    !m->getAttackers().empty())
+                    return true;
+            }
+            return false;
+        }
+
+        // A clear of an all-bot party that has made no progress for Safety.StallRecoverMinutes is
+        // restarted from the entrance (out of combat, targets dropped, path cursors reset) instead of
+        // waiting for Safety.StallMinutes. Called with each sample while the clear is active.
+        void TryStallRecovery(Run& run, InsideCount const& inside)
+        {
+            if (!inside.ref || inside.alive == 0 ||
+                !DsimRobust::StallRecoveryDue(run.progressMs, Cfg().StallRecoverMinutes, Cfg().StallMinutes,
+                                              run.stallRecoveries, Cfg().MaxStallRecoveries) ||
+                !AllBotRun(run) || PartyUnderAttack(run, inside.ref))
+                return;
+            ++run.stallRecoveries;   // counted even when refused, so a refusal is not retried every sample
+            uint32 const minutes = uint32(run.progressMs / (MINUTE * IN_MILLISECONDS));
+            LogRunDiagnostics(run, "no progress, regrouping at the entrance");
+            if (!DungeonClearControl::RegroupAtEntrance(inside.ref))
+            {
+                LOG_WARN("module", "[DungeonSim] Run #{} {}: no progress for {} min, and the regroup at the "
+                    "entrance was refused.", run.id, run.name, minutes);
+                return;
+            }
+            run.progressMs = 0;
+            run.stallReported = false;
+            run.stuckMs.assign(run.members.size(), 0);   // everyone stands at the entrance now
+            std::string const note = "No progress for " + std::to_string(minutes) + " min (" +
+                std::to_string(run.stallRecoveries) + " of " + std::to_string(Cfg().MaxStallRecoveries) +
+                " allowed): restarted from the entrance";
+            Note(run, note);
+            LOG_INFO("module", "[DungeonSim] Run #{} {}: {}.", run.id, run.name, note);
+        }
+
         void AdvanceClearing(Run& run, Player* leader, uint32 diff)
         {
             run.sampleMs += diff;
@@ -546,6 +588,7 @@ namespace PBDSim
                         if (HandleWipe(run, leader, inside))
                             return;
                         RescueStuckMembers(run, ClearSampleMs, inside.alive < inside.found);
+                        TryStallRecovery(run, inside);
                     }
                     else if (HandleClearStopped(run, inside) && run.state != RUN_CLEARING)
                         return;   // ended on the wipe limit

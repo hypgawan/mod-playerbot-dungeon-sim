@@ -109,6 +109,19 @@ namespace DsimRobust
         return msSinceProgress >= std::uint64_t(reportMinutes) * 60u * 1000u;
     }
 
+    // Whether a clear that made no progress for `msSinceProgress` gets regrouped at the entrance now.
+    // Off when `recoverMinutes` is 0, when the run already used its `maxRecoveries`, or when the stall
+    // limit (if on) would end the run first.
+    inline bool StallRecoveryDue(std::uint64_t msSinceProgress, std::uint32_t recoverMinutes,
+                                 std::uint32_t stallMinutes, std::uint32_t recoveriesSoFar,
+                                 std::uint32_t maxRecoveries)
+    {
+        if (recoverMinutes == 0 || recoveriesSoFar >= maxRecoveries ||
+            (stallMinutes > 0 && recoverMinutes >= stallMinutes))
+            return false;
+        return msSinceProgress >= std::uint64_t(recoverMinutes) * 60u * 1000u;
+    }
+
     // What to do once an all-bot party has been fully dead for the grace period. `wipesSoFar`
     // counts the earlier wipes of this run that were revived.
     enum class WipeAction { Revive, EndRun };

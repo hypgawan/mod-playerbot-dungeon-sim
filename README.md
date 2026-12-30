@@ -156,7 +156,9 @@ The module never leaves bots stuck in a dungeon, and never moves a real player.
   inside a dungeon to their hearthstone location (offline bots when they log in). Right after a start, bots left
   alone in dungeons by an earlier session are sent home too.
 - **Broken runs** end on their own and the bots go home: the leader gone for 10 seconds, too few members online, or
-  no progress for `Safety.StallMinutes`.
+  no progress for `Safety.StallMinutes`. Before that, an all-bot party with no progress for
+  `Safety.StallRecoverMinutes` is taken out of combat and sent back to the dungeon entrance, where the clear goes on
+  (at most `Safety.MaxStallRecoveries` times per run).
 - **Bots kept inside**: while a run is clearing, its bots cannot be teleported out of the dungeon. Playerbots moves bots
   on its own (for example on level up), and the clear would stop. Summons by a real player still work. To move a bot
   with `.tele` or `.recall`, stop the run first with `.dngsim stop <runId>`.
