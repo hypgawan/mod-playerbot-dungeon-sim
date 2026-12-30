@@ -85,7 +85,7 @@ namespace PBDSim
                 " (" + Fixed(m->GetPositionX(), 1) + ", " + Fixed(m->GetPositionY(), 1) + ", " +
                 Fixed(m->GetPositionZ(), 1) + ")";
             if (leader && leader != m && leader->IsInWorld() && leader->GetMapId() == m->GetMapId())
-                line += " " + Fixed(m->GetDistance(leader), 1) + "yd from leader";
+                line += " " + Fixed(m->GetExactDist(leader), 1) + "yd from leader";   // centre to centre
             if (m->IsBeingTeleported())
                 line += " teleporting";
 
@@ -98,7 +98,7 @@ namespace PBDSim
             line += " | combat " + std::string(m->IsInCombat() ? "yes" : "no");
             if (Unit* victim = m->GetVictim())
                 line += ", victim " + victim->GetName() + " (entry " + std::to_string(victim->GetEntry()) + ", " +
-                    Fixed(m->GetDistance(victim), 1) + "yd, " + (victim->IsAlive() ? "alive" : "dead") + ")";
+                    Fixed(m->GetExactDist(victim), 1) + "yd, " + (victim->IsAlive() ? "alive" : "dead") + ")";
             line += ", attackers " + std::to_string(m->getAttackers().size());
 
             if (PlayerbotAI* ai = GET_PLAYERBOT_AI(m))
