@@ -49,6 +49,7 @@ namespace PBDSim
             Bound("PersonalLoot.Range", s.PersonalLootRange, 10.0f, 500.0f);
             Bound("Safety.ShutdownRecallSeconds", s.ShutdownRecallSeconds, 0u, 3600u);
             Bound("Safety.StallMinutes", s.StallMinutes, 0u, 240u);
+            Bound("Safety.StallReportMinutes", s.StallReportMinutes, 0u, 240u);
             Bound("Safety.MaxWipes", s.MaxWipes, 0u, 20u);
             Bound("Safety.StuckMemberSeconds", s.StuckMemberSeconds, 0u, 3600u);
             Bound("Safety.StuckMemberYards", s.StuckMemberYards, 30.0f, 200.0f);
@@ -121,6 +122,7 @@ namespace PBDSim
         s.StrayBotsOnStartup = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.Safety.Recovery.StrayBotsOnStartup", true);
         s.StrayWindowMinutes = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Safety.Recovery.StrayWindowMinutes", 10);
         s.StallMinutes = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Safety.StallMinutes", 20);
+        s.StallReportMinutes = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Safety.StallReportMinutes", 10);
         s.MaxWipes = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Safety.MaxWipes", 3);
         s.StuckMemberSeconds = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Safety.StuckMemberSeconds", 120);
         s.StuckMemberYards = sConfigMgr->GetOption<float>("PlayerbotDungeonSim.Safety.StuckMemberYards", 40.0f);

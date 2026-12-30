@@ -39,6 +39,14 @@ namespace PBDSim
     // A new boss kill resets the run's progress timer.
     void SampleClear(Run& run, Player* leader);
 
+    // Writes the state of a clearing run to the server log, for a stuck or timed-out run to be
+    // diagnosed afterwards (`.dngsim status` only keeps a short timeline): one line with
+    // dungeon-clear's view (DescribeClear), then one line per bot (position, health, AI state,
+    // combat target, loot flags, movement). Changes nothing a bot decides: the loot flags are read through
+    // playerbots' own values, which prune their stale entries just as the bot's loot triggers do on every
+    // tick. `why` says what triggered the report.
+    void LogRunDiagnostics(Run const& run, std::string const& why);
+
     // Human summary of how a clear ended.
     std::string DescribeResult(Run const& run, bool timedOut);
 

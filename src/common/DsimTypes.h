@@ -101,6 +101,7 @@ namespace PBDSim
         uint32 leaderLastMap = 0;     // where the leader was last seen in the world
         bool leaderLastDead = false;
         uint64 progressMs = 0;        // time since the clear started or the last boss died
+        bool stallReported = false;   // the no-progress diagnostics were logged for the current stall
         bool clearActive = true;      // last IsClearActive answer (refreshed with each sample)
         std::string lastClearCategory;
         std::string lastVetoNote;     // last "Blocked a teleport" note, to rate-limit repeats

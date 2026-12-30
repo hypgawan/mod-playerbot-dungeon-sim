@@ -2,9 +2,13 @@
 
 #include "CharacterCache.h"
 #include "GameTime.h"
+#include "Log.h"
 #include "Map.h"
+#include "MotionMaster.h"
 #include "ObjectAccessor.h"
 #include "Player.h"
+#include "PlayerbotAI.h"
+#include "Playerbots.h"
 
 // Public API of the patched mod-dungeon-clear (DescribeClear).
 #include "DungeonClearControl.h"
@@ -13,6 +17,7 @@
 #include "monitoring/DsimMonitorUtil.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <deque>
 
 namespace PBDSim
@@ -42,6 +47,105 @@ namespace PBDSim
             case RUN_SIMMING:   return "sim-raid";
             default:            return "returning";
         }
+    }
+
+    namespace
+    {
+        std::string Fixed(float v, int decimals)
+        {
+            char buf[32];
+            std::snprintf(buf, sizeof(buf), "%.*f", decimals, v);
+            return buf;
+        }
+
+        char const* AiStateLabel(BotState s)
+        {
+            switch (s)
+            {
+                case BOT_STATE_COMBAT:     return "combat";
+                case BOT_STATE_NON_COMBAT: return "non-combat";
+                case BOT_STATE_DEAD:       return "dead";
+                default:                   return "other";
+            }
+        }
+
+        // One bot of a run, as LogRunDiagnostics prints it.
+        std::string DiagnoseMember(ObjectGuid guid, Player* leader)
+        {
+            Player* m = ObjectAccessor::FindPlayer(guid);
+            if (!m || !m->IsInWorld())
+            {
+                Player* connected = ObjectAccessor::FindConnectedPlayer(guid);
+                std::string const name = connected ? connected->GetName() : "guid " + std::to_string(guid.GetCounter());
+                return name + ": not in world (" + (connected ? "teleporting" : "offline") + ")";
+            }
+
+            std::string line = m->GetName() + ": map " + std::to_string(m->GetMapId()) +
+                " inst " + std::to_string(m->GetInstanceId()) +
+                " (" + Fixed(m->GetPositionX(), 1) + ", " + Fixed(m->GetPositionY(), 1) + ", " +
+                Fixed(m->GetPositionZ(), 1) + ")";
+            if (leader && leader != m && leader->IsInWorld() && leader->GetMapId() == m->GetMapId())
+                line += " " + Fixed(m->GetDistance(leader), 1) + "yd from leader";
+            if (m->IsBeingTeleported())
+                line += " teleporting";
+
+            if (!m->IsAlive())
+                line += m->HasPlayerFlag(PLAYER_FLAGS_GHOST) ? " | GHOST" : " | DEAD";
+            else
+                line += " | hp " + Fixed(m->GetHealthPct(), 0) + "%" +
+                    (m->GetMaxPower(POWER_MANA) ? " mana " + Fixed(m->GetPowerPct(POWER_MANA), 0) + "%" : std::string());
+
+            line += " | combat " + std::string(m->IsInCombat() ? "yes" : "no");
+            if (Unit* victim = m->GetVictim())
+                line += ", victim " + victim->GetName() + " (entry " + std::to_string(victim->GetEntry()) + ", " +
+                    Fixed(m->GetDistance(victim), 1) + "yd, " + (victim->IsAlive() ? "alive" : "dead") + ")";
+            line += ", attackers " + std::to_string(m->getAttackers().size());
+
+            if (PlayerbotAI* ai = GET_PLAYERBOT_AI(m))
+            {
+                line += " | ai " + std::string(AiStateLabel(ai->GetState())) +
+                    ", active " + (ai->AllowActivity() ? "yes" : "no");
+                if (AiObjectContext* ctx = ai->GetAiObjectContext())
+                    line += ", can loot " + std::string(ctx->GetValue<bool>("can loot")->Get() ? "yes" : "no") +
+                        ", has loot " + (ctx->GetValue<bool>("has available loot")->Get() ? "yes" : "no");
+            }
+            else
+                line += " | human";
+
+            line += " | motion " + std::to_string(uint32(m->GetMotionMaster()->GetCurrentMovementGeneratorType())) +
+                (m->isMoving() ? " moving" : " still");
+            return line;
+        }
+    }
+
+    void LogRunDiagnostics(Run const& run, std::string const& why)
+    {
+        Player* leader = ObjectAccessor::FindPlayer(run.leaderGuid);
+        Player* any = (leader && leader->IsInWorld()) ? leader : nullptr;
+        for (ObjectGuid const& g : run.members)
+        {
+            if (any)
+                break;
+            Player* m = ObjectAccessor::FindPlayer(g);
+            if (m && m->IsInWorld())
+                any = m;
+        }
+
+        std::string clear = "no clear found";
+        DungeonClearControl::ClearSnapshot snap;
+        if (any && DungeonClearControl::DescribeClear(any, snap) && snap.found)
+            clear = "owner " + snap.ownerName + (snap.enabled ? "" : " (off)") + (snap.paused ? " (paused)" : "") +
+                ", state '" + snap.state + "'" +
+                (snap.detail.empty() ? std::string() : ", detail '" + snap.detail + "'") +
+                (snap.stallReason.empty() ? std::string() : ", stall '" + snap.stallReason + "'") +
+                ", bosses " + BossProgress(snap.bossesKilled, snap.bossesTotal) +
+                (snap.nextBossName.empty() ? std::string() : ", next " + snap.nextBossName);
+
+        LOG_WARN("module", "[DungeonSim] Run #{} {} diagnostics ({}; {} min without progress, {} min in): {}.",
+            run.id, run.name, why, run.progressMs / (MINUTE * IN_MILLISECONDS),
+            run.stateMs / (MINUTE * IN_MILLISECONDS), clear);
+        for (ObjectGuid const& g : run.members)
+            LOG_WARN("module", "[DungeonSim]   Run #{} {}", run.id, DiagnoseMember(g, leader));
     }
 
     // Samples dungeon-clear for a clearing run: boss progress and a coarse state history.

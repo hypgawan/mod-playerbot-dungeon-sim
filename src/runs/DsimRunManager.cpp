@@ -576,8 +576,16 @@ namespace PBDSim
                     EndRun(run, "Members lost (" + std::to_string(online) + " online)");
                     return;
                 }
+                if (!DsimRobust::StallReportDue(run.progressMs, Cfg().StallReportMinutes, Cfg().StallMinutes))
+                    run.stallReported = false;   // progress was made: the next stall gets its own report
+                else if (!run.stallReported)
+                {
+                    run.stallReported = true;
+                    LogRunDiagnostics(run, "no progress");
+                }
                 if (DsimRobust::ClearStalled(run.progressMs, Cfg().StallMinutes))
                 {
+                    LogRunDiagnostics(run, "stalled, ending the run");
                     LOG_WARN("module", "[DungeonSim] Run #{} {}: no boss killed and no movement for {} min; ending it.",
                         run.id, run.name, Cfg().StallMinutes);
                     Note(run, "No rewards: the run failed");
@@ -585,6 +593,8 @@ namespace PBDSim
                     return;
                 }
             }
+            if (timedOut && active)
+                LogRunDiagnostics(run, "time limit reached, ending the run");
             if (!active || timedOut)
                 FinishClear(run, leader, timedOut);
         }

@@ -45,6 +45,13 @@ int main()
     CHECK(!ClearStalled(20u * 60000u, 20));
     CHECK(ClearStalled(20u * 60000u + 1, 20));
 
+    CHECK(!StallReportDue(60u * 60000u, 0, 60));          // report off
+    CHECK(!StallReportDue(10u * 60000u - 1, 10, 60));     // not yet
+    CHECK(StallReportDue(10u * 60000u, 10, 60));
+    CHECK(StallReportDue(30u * 60000u, 10, 0));           // stall limit off: report still due
+    CHECK(!StallReportDue(30u * 60000u, 20, 20));         // not below the stall limit: the end report covers it
+    CHECK(!StallReportDue(30u * 60000u, 30, 20));
+
     CHECK(!MissionExpired(1000, 500, 7));
     CHECK(!MissionExpired(1000, 1000 + 6 * 86400, 7));
     CHECK(MissionExpired(1000, 1000 + 7 * 86400, 7));

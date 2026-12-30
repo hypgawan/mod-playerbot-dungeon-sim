@@ -99,6 +99,16 @@ namespace DsimRobust
         return stallMinutes > 0 && msSinceProgress > std::uint64_t(stallMinutes) * 60u * 1000u;
     }
 
+    // A clear with no progress for `reportMinutes` is due one diagnostics report, logged before the
+    // stall limit ends it. Off when `reportMinutes` is 0, or when it is not below an active stall
+    // limit (the report written when the stall ends the run covers that case).
+    inline bool StallReportDue(std::uint64_t msSinceProgress, std::uint32_t reportMinutes, std::uint32_t stallMinutes)
+    {
+        if (reportMinutes == 0 || (stallMinutes > 0 && reportMinutes >= stallMinutes))
+            return false;
+        return msSinceProgress >= std::uint64_t(reportMinutes) * 60u * 1000u;
+    }
+
     // What to do once an all-bot party has been fully dead for the grace period. `wipesSoFar`
     // counts the earlier wipes of this run that were revived.
     enum class WipeAction { Revive, EndRun };

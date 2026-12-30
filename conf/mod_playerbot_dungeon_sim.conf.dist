@@ -454,6 +454,20 @@ PlayerbotDungeonSim.Safety.Recovery.StrayWindowMinutes = 10
 PlayerbotDungeonSim.Safety.StallMinutes = 20
 
 #
+#    PlayerbotDungeonSim.Safety.StallReportMinutes
+#        Diagnostics for stuck clears, written to the server log (no effect on the run). After this
+#        many minutes without progress (same definition as StallMinutes), the state of the clear and
+#        of each bot is logged once: dungeon-clear's state, position, health, combat target, loot
+#        flags, movement. The same report is logged when a run is ended by StallMinutes or by
+#        MaxRunMinutes. 0 = only those end reports. Ignored when not below StallMinutes (when StallMinutes
+#        is on).
+#
+#        Default: 10
+#
+
+PlayerbotDungeonSim.Safety.StallReportMinutes = 10
+
+#
 #    PlayerbotDungeonSim.Safety.MaxWipes
 #        A wipe in an all-bot run is either every bot dead inside the dungeon for 30 seconds, or
 #        mod-dungeon-clear stopping the clear while bots are dead and bosses are left (for example
