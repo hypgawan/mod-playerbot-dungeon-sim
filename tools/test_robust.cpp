@@ -45,6 +45,31 @@ int main()
     CHECK(!ClearStalled(20u * 60000u, 20));
     CHECK(ClearStalled(20u * 60000u + 1, 20));
 
+    {
+        using R = Role;
+        // healer first, then pure DPS; tanks and healers never fill a DPS slot
+        std::vector<R> pool = { {true, false}, {false, false}, {false, true}, {false, false}, {false, true}, {false, false} };
+        auto p = PickStandardRoster(pool, 3);
+        CHECK(p.size() == 4 && p[0] == 2 && p[1] == 1 && p[2] == 3 && p[3] == 5);
+        std::vector<R> fewDps = { {false, true}, {false, false}, {false, false}, {true, false}, {false, true} };
+        CHECK(PickStandardRoster(fewDps, 3).empty());      // 2 DPS only: no run
+        std::vector<R> noHeal = { {false, false}, {false, false}, {false, false}, {true, false} };
+        CHECK(PickStandardRoster(noHeal, 3).empty());
+        std::vector<R> tankHeal = { {true, true}, {false, false}, {false, false}, {false, false} };
+        CHECK(PickStandardRoster(tankHeal, 3).empty());    // a bot flagged both is not the healer
+        CHECK(PickStandardRoster({}, 3).empty());
+
+        CHECK(TankLevelFloor(15, 24, 3) == 21);            // Deadmines
+        CHECK(TankLevelFloor(52, 60, 3) == 57);            // Blackrock Depths
+        CHECK(TankLevelFloor(58, 60, 3) == 58);            // Scholomance: never under min_level
+        CHECK(TankLevelFloor(15, 24, 0) == 24);
+        CHECK(TankLevelFloor(15, 24, 80) == 15);
+        CHECK(TankLevelFloor(15, 24, 4000000000u) == 15);  // no overflow
+        CHECK(MemberLevelFloor(21, 2) == 19);
+        CHECK(MemberLevelFloor(1, 5) == 1);
+        CHECK(MemberLevelFloor(10, 4000000000u) == 1);
+    }
+
     CHECK(!StallReportDue(60u * 60000u, 0, 60));          // report off
     CHECK(!StallReportDue(10u * 60000u - 1, 10, 60));     // not yet
     CHECK(StallReportDue(10u * 60000u, 10, 60));

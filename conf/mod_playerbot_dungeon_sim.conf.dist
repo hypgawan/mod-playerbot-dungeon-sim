@@ -59,6 +59,26 @@ PlayerbotDungeonSim.MinBotLevel = 15
 PlayerbotDungeonSim.LevelBandWidth = 4
 
 #
+#    PlayerbotDungeonSim.TankLevelsBelowMax
+#        A dungeon's minimum level only lets a party in: players run it a few levels under its
+#        maximum level, tanks above all. A 5-player dungeon is only picked for a tank at least this
+#        many levels under the dungeon's max_level (never under its min_level). With 3, Deadmines
+#        (15-24) needs a level 21 tank and Blackrock Depths (52-60) a level 57 tank.
+#        Bigger values open more dungeons to lower tanks. Raids and 10-player sims are not affected.
+#        Default: 3
+#
+PlayerbotDungeonSim.TankLevelsBelowMax = 3
+
+#
+#    PlayerbotDungeonSim.MemberLevelsBelowTankFloor
+#        The other members of a 5-player dungeon party must be at least the tank's floor (see
+#        TankLevelsBelowMax) minus this many levels, on top of LevelBandWidth around the tank.
+#        With 2, nobody under level 19 goes to Deadmines.
+#        Default: 2
+#
+PlayerbotDungeonSim.MemberLevelsBelowTankFloor = 2
+
+#
 #    PlayerbotDungeonSim.MinGroupSize
 #        Minimum party size (including the tank) required to launch a run. A run
 #        always needs at least one real tank-spec bot; this sets how many total

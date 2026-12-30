@@ -47,28 +47,64 @@ namespace PBDSim
             });
         }
 
-        // Shared roster: the tank, one healer, then DPS (DsimRobust::PickRoster), same team within
-        // band. The pool is shuffled so the same bots are not picked every time.
-        std::vector<Cand*> BuildRoster(std::vector<Cand>& cands, Cand* tank, uint8 need, bool& hasHealer)
+        // The tank's candidates: same team, within LevelBandWidth of the tank and not under
+        // `minLevel`. Shuffled so the same bots are not picked every time.
+        std::vector<Cand*> RosterPool(std::vector<Cand>& cands, Cand const* tank, uint8 minLevel)
         {
             std::vector<Cand*> pool;
             for (Cand& c : cands)
             {
-                if (&c == tank || c.team != tank->team)
+                if (&c == tank || c.team != tank->team || c.level < minLevel)
                     continue;
                 if (uint32(std::abs(int(c.level) - int(tank->level))) > Cfg().LevelBandWidth)
                     continue;
                 pool.push_back(&c);
             }
             Acore::Containers::RandomShuffle(pool);
+            return pool;
+        }
+
+        std::vector<DsimRobust::Role> PoolRoles(std::vector<Cand*> const& pool)
+        {
             std::vector<DsimRobust::Role> roles;
             roles.reserve(pool.size());
             for (Cand const* c : pool)
                 roles.push_back({ c->tank, c->heal });
+            return roles;
+        }
+
+        // Sim roster (raids, 10-player sims): the tank, one healer, then DPS, with extra tanks or
+        // healers when DPS run out (DsimRobust::PickRoster). A partial roster is fine there.
+        std::vector<Cand*> BuildSimRoster(std::vector<Cand>& cands, Cand* tank, uint8 need)
+        {
+            std::vector<Cand*> const pool = RosterPool(cands, tank, 0);
             std::vector<Cand*> chosen;
             chosen.push_back(tank);
             std::size_t const slots = need > 1 ? need - 1u : 0u;
-            for (std::size_t i : DsimRobust::PickRoster(roles, slots, hasHealer))
+            bool hasHealer = false;
+            for (std::size_t i : DsimRobust::PickRoster(PoolRoles(pool), slots, hasHealer))
+                chosen.push_back(pool[i]);
+            return chosen;
+        }
+
+        // Dungeon party: the tank, one healer and pure DPS for the other slots, every member at the
+        // dungeon's recommended level (DsimRobust::MemberLevelFloor). Empty when the free bots cannot
+        // field that party: a run that is lost before it starts is not sent.
+        std::vector<Cand*> BuildDungeonParty(std::vector<Cand>& cands, Cand* tank, DungeonTemplate const& dungeon,
+            uint8 need)
+        {
+            if (need < 2)
+                return {};
+            uint8 const memberFloor = DsimRobust::MemberLevelFloor(
+                DsimRobust::TankLevelFloor(dungeon.minLevel, dungeon.maxLevel, Cfg().TankLevelsBelowMax),
+                Cfg().MemberLevelsBelowTankFloor);
+            std::vector<Cand*> const pool = RosterPool(cands, tank, memberFloor);
+            std::vector<std::size_t> const picked = DsimRobust::PickStandardRoster(PoolRoles(pool), need - 2u);
+            if (picked.empty())
+                return {};
+            std::vector<Cand*> chosen;
+            chosen.push_back(tank);
+            for (std::size_t i : picked)
                 chosen.push_back(pool[i]);
             return chosen;
         }
@@ -78,7 +114,7 @@ namespace PBDSim
         bool HealerInBand(std::vector<Cand> const& cands, Cand const* tank)
         {
             for (Cand const& c : cands)
-                if (&c != tank && c.heal && c.team == tank->team &&
+                if (&c != tank && c.heal && !c.tank && c.team == tank->team &&
                     uint32(std::abs(int(c.level) - int(tank->level))) <= Cfg().LevelBandWidth)
                     return true;
             return false;
@@ -120,7 +156,9 @@ namespace PBDSim
                     run.members.push_back(c->player->GetGUID());
             }
 
-            if (run.members.size() < Cfg().MinGroupSize)
+            // The whole party or nothing: a member that could not join leaves a hole in the
+            // tank / healer / DPS make-up.
+            if (run.members.size() < chosen.size())
             {
                 group->Disband();
                 return false;
@@ -222,22 +260,21 @@ namespace PBDSim
 
             uint8 const need = content.groupSize ? content.groupSize : DefaultGroupSize;
 
-            bool hasHealer = false;
-            std::vector<Cand*> chosen = BuildRoster(cands, tank, need, hasHealer);
-
             if (isSim)
             {
                 // Raids and oversized pre-raid instances (notably 10-player UBRS)
                 // run in sim: gather what of the "guild" is online, down to
                 // MinGroupSize. No teleport, so a partial roster is fine.
+                std::vector<Cand*> const chosen = BuildSimRoster(cands, tank, need);
                 if (chosen.size() < Cfg().MinGroupSize)
                     continue;
                 return FormSimRun(chosen, content);
             }
 
-            // Dungeons must be a full group with a healer to go in. If we can't field one
-            // right now, wait for more bots rather than sending a partial or healer-less party.
-            if (chosen.size() < need || !hasHealer)
+            // Dungeons go in as a full tank / healer / DPS party at the dungeon's level. If the
+            // free bots can't field one right now, wait for more rather than send a weak party.
+            std::vector<Cand*> const chosen = BuildDungeonParty(cands, tank, content, need);
+            if (chosen.size() < need)
                 continue;
             return FormRealRun(chosen, content);
         }

@@ -35,6 +35,8 @@ namespace PBDSim
             Bound("MaxConcurrentRuns", s.MaxConcurrentRuns, 1u, 20u);
             Bound("MinBotLevel", s.MinBotLevel, 1u, 80u);
             Bound("LevelBandWidth", s.LevelBandWidth, 0u, 80u);
+            Bound("TankLevelsBelowMax", s.TankLevelsBelowMax, 0u, 80u);
+            Bound("MemberLevelsBelowTankFloor", s.MemberLevelsBelowTankFloor, 0u, 80u);
             Bound("MinGroupSize", s.MinGroupSize, 2u, 40u);
             Bound("EntranceSpread", s.EntranceSpread, 0.0f, 30.0f);
             Bound("EnterTimeoutSeconds", s.EnterTimeoutSeconds, 10u, 600u);
@@ -76,6 +78,8 @@ namespace PBDSim
         s.MaxConcurrentRuns = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.MaxConcurrentRuns", 3);
         s.MinBotLevel = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.MinBotLevel", 15);
         s.LevelBandWidth = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.LevelBandWidth", 4);
+        s.TankLevelsBelowMax = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.TankLevelsBelowMax", 3);
+        s.MemberLevelsBelowTankFloor = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.MemberLevelsBelowTankFloor", 2);
         s.MinGroupSize = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.MinGroupSize", 3);
         s.EntranceSpread = float(sConfigMgr->GetOption<float>("PlayerbotDungeonSim.EntranceSpread", 4.0f));
         s.EnterTimeoutSeconds = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.EnterTimeoutSeconds", 60);

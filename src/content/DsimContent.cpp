@@ -11,6 +11,7 @@
 
 #include "common/DsimConfig.h"
 #include "common/DsimPlayerUtil.h"
+#include "common/DsimRobust.h"
 #include "compat/IpBridge.h"
 #include "rewards/DsimProgression.h"
 
@@ -132,6 +133,8 @@ namespace PBDSim
             LOG_INFO("module", "[DungeonSim] {} dungeon templates cached.", g_templates.size());
         }
 
+        // `level` is the tank's. A 5-player dungeon also needs the tank at its recommended level
+        // (DsimRobust::TankLevelFloor); raids and the oversized sims keep the plain range.
         std::vector<DungeonTemplate> LoadTemplates(uint8 level, bool isRaid, std::vector<uint32> const& mapFilter)
         {
             EnsureTemplatesLoaded();
@@ -147,6 +150,9 @@ namespace PBDSim
             {
                 DungeonTemplate const& d = r.d;
                 if (r.isRaid != isRaid || d.minLevel > level || d.maxLevel < level)
+                    continue;
+                if (!isRaid && d.groupSize <= DefaultGroupSize &&
+                    level < DsimRobust::TankLevelFloor(d.minLevel, d.maxLevel, Cfg().TankLevelsBelowMax))
                     continue;
                 if (!mapFilter.empty() && std::find(mapFilter.begin(), mapFilter.end(), d.mapId) == mapFilter.end())
                     continue;

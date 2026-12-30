@@ -186,6 +186,42 @@ namespace DsimRobust
         return out;
     }
 
+    // A dungeon party in its standard make-up: exactly one healer and `dpsSlots` pure DPS (neither
+    // tank nor healer), picked from `pool` (the tank's candidates, the tank itself left out). Returns
+    // the pool indices, healer first, or nothing when the pool cannot field that party: a run with a
+    // second tank or healer in a DPS slot is not started.
+    inline std::vector<std::size_t> PickStandardRoster(std::vector<Role> const& pool, std::size_t dpsSlots)
+    {
+        std::vector<std::size_t> out;
+        for (std::size_t i = 0; i < pool.size(); ++i)
+            if (pool[i].heal && !pool[i].tank) { out.push_back(i); break; }
+        if (out.empty())
+            return {};
+        for (std::size_t i = 0; i < pool.size() && out.size() < dpsSlots + 1; ++i)
+            if (!pool[i].tank && !pool[i].heal)
+                out.push_back(i);
+        if (out.size() < dpsSlots + 1)
+            return {};
+        return out;
+    }
+
+    // The lowest level a tank may lead a dungeon party at. The minimum level of a dungeon only lets a
+    // party in; players run it a few levels under its maximum, tanks above all. So: `tankBelowMax`
+    // levels under the maximum, never under the minimum.
+    inline std::uint8_t TankLevelFloor(std::uint8_t minLevel, std::uint8_t maxLevel, std::uint32_t tankBelowMax)
+    {
+        int const floor = int(maxLevel) - int(std::min<std::uint32_t>(tankBelowMax, 255u));
+        return std::uint8_t(std::max(floor, int(minLevel)));
+    }
+
+    // The lowest level of the other members of that party: `membersBelow` levels under the tank's floor
+    // (never under 1).
+    inline std::uint8_t MemberLevelFloor(std::uint8_t tankFloor, std::uint32_t membersBelow)
+    {
+        int const floor = int(tankFloor) - int(std::min<std::uint32_t>(membersBelow, 255u));
+        return std::uint8_t(std::max(floor, 1));
+    }
+
     // A level change that is not a normal level up. Experience grants levels one at a time; a drop,
     // or a jump of several levels, is playerbots rebuilding the bot (Playerbots.LevelBrackets moves
     // random bots between level brackets, even inside a dungeon, with new gear and talents).
