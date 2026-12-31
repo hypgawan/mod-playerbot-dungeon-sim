@@ -142,6 +142,8 @@ Timeline (last 3 of 3):
   [14m 52s] Boss killed (3/9)
 ```
 
+- Dungeons with scripted steps also show `| Objectives: done/total` (for example Sunken Temple's defenders and statues):
+  the clear goes on after the last boss until those are done. Objectives are not needed for the pay.
 - A real 5-man run is **paid only when every boss died**. A wipe, a timeout, a stall or a clear that stopped early pays
   nothing, and the timeline says why.
 - Simulated raids and guild missions are timed: they have a bot list but no clear state.

@@ -100,7 +100,7 @@ namespace PBDSim
         uint32 leaderGoneMs = 0;      // how long the leader has been missing from the world
         uint32 leaderLastMap = 0;     // where the leader was last seen in the world
         bool leaderLastDead = false;
-        uint64 progressMs = 0;        // time since the clear started or the last boss died
+        uint64 progressMs = 0;        // time since the clear started or the last progress (boss, objective, leader moved)
         bool stallReported = false;   // the no-progress diagnostics were logged for the current stall
         uint32 stallRecoveries = 0;   // stalls answered by a regroup at the entrance so far
         bool clearActive = true;      // last IsClearActive answer (refreshed with each sample)
@@ -116,6 +116,8 @@ namespace PBDSim
         std::vector<uint32> staleDrops;   // per member: stale targets dropped without a teleport since
         uint32 bossesKilled = 0;      // last sampled boss progress
         uint32 bossesTotal = 0;
+        uint32 objectivesDone = 0;    // last sampled objective progress (scripted steps, see DescribeClear)
+        uint32 objectivesTotal = 0;
         bool bossBaselineSet = false; // the first sample is a baseline, not a kill
         std::string outcome;          // set when the run ends
     };

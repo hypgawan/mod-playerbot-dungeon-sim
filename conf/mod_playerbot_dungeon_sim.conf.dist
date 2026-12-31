@@ -465,9 +465,10 @@ PlayerbotDungeonSim.Safety.Recovery.StrayWindowMinutes = 10
 #
 #    PlayerbotDungeonSim.Safety.StallMinutes
 #        A clear that makes no progress for this many minutes is stopped and its bots are recalled
-#        (stuck on a door, pathing loop, party idle). Progress is a boss kill or the party leader
-#        moving at least 20 yards from where it last counted as progress, so a slow clear of a large
-#        dungeon is not cut. Ignored when higher than MaxRunMinutes. 0 = off.
+#        (stuck on a door, pathing loop, party idle). Progress is a boss kill, an objective done (a
+#        scripted step of the clear, such as a Sunken Temple statue) or the party leader moving at
+#        least 20 yards from where it last counted as progress, so a slow clear of a large dungeon
+#        is not cut. Ignored when higher than MaxRunMinutes. 0 = off.
 #
 #        Default: 20
 #

@@ -139,6 +139,8 @@ namespace PBDSim
                 (snap.detail.empty() ? std::string() : ", detail '" + snap.detail + "'") +
                 (snap.stallReason.empty() ? std::string() : ", stall '" + snap.stallReason + "'") +
                 ", bosses " + BossProgress(snap.bossesKilled, snap.bossesTotal) +
+                (snap.objectivesTotal ? ", objectives " + BossProgress(snap.objectivesDone, snap.objectivesTotal)
+                                      : std::string()) +
                 (snap.nextBossName.empty() ? std::string() : ", next " + snap.nextBossName);
 
         LOG_WARN("module", "[DungeonSim] Run #{} {} diagnostics ({}; {} min without progress, {} min in): {}.",
@@ -172,6 +174,19 @@ namespace PBDSim
             }
             run.bossesKilled = std::max(run.bossesKilled, snap.bossesKilled);
             run.bossesTotal = snap.bossesTotal;
+        }
+
+        // An objective done is progress too: Sunken Temple spends most of its time on its defenders
+        // and statues, with no boss dying. Not a baseline-guarded count: a restart can lower it.
+        if (snap.objectivesTotal > 0)
+        {
+            if (run.objectivesTotal > 0 && snap.objectivesDone > run.objectivesDone)
+            {
+                Note(run, "Objective done (" + BossProgress(snap.objectivesDone, snap.objectivesTotal) + ")");
+                run.progressMs = 0;
+            }
+            run.objectivesDone = snap.objectivesDone;
+            run.objectivesTotal = snap.objectivesTotal;
         }
 
         if (snap.enabled && !snap.state.empty())
@@ -293,6 +308,8 @@ namespace PBDSim
                     + (snap.paused ? " [paused]" : "") + (snap.detail.empty() ? std::string() : " - " + snap.detail));
                 out.push_back("Next boss: " + (snap.nextBossName.empty() ? std::string("none") : snap.nextBossName)
                     + " | Bosses: " + BossProgress(snap.bossesKilled, snap.bossesTotal)
+                    + (snap.objectivesTotal ? " | Objectives: " + BossProgress(snap.objectivesDone, snap.objectivesTotal)
+                                            : std::string())
                     + " | Skipped: " + std::to_string(snap.skippedBosses)
                     + " | Stall: " + (snap.stallReason.empty() ? std::string("none") : snap.stallReason));
             }
@@ -307,6 +324,8 @@ namespace PBDSim
 
         if (finished && run.bossesTotal > 0)
             out.push_back("Bosses: " + BossProgress(run.bossesKilled, run.bossesTotal));
+        if (finished && run.objectivesTotal > 0)
+            out.push_back("Objectives: " + BossProgress(run.objectivesDone, run.objectivesTotal));
 
         out.push_back("Bots:");
         for (BotLine const& b : bots)
