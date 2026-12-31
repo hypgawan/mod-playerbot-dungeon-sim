@@ -29,7 +29,10 @@ namespace PBDSim
                 fn(p);
     }
 
-    // The bot's REAL playerbots role (tank, else healer, else dps).
+    // The bot's role: tank from its loaded playerbots strategies, else healer from its talents
+    // (spec), else dps. Not the healer strategy: playerbots swaps it for a solo DPS one on an
+    // ungrouped random priest, shaman or paladin healer (AiFactory::AddDefaultCombatStrategies),
+    // which left resto druids as the only healers a party could find.
     BotRole RoleOf(Player* p);
 
     // `p` as a formation candidate.

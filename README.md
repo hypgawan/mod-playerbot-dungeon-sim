@@ -177,7 +177,7 @@ The module never leaves bots stuck in a dungeon, and never moves a real player.
   party is left without a tank or a healer. A raid sim drops the members under its level. A run with a real player
   only gets a timeline note. A rebuild to the same level, or exactly one level up, cannot be told from a normal
   level up and is not caught. Keep both options off for steady runs: the module warns at startup when one is on.
-- **Party make-up**: a dungeon party is always one tank, one healer and three DPS; without them no run starts (a raid
+- **Party make-up**: a dungeon party is always one tank, one healer (picked by talents: any healing spec) and three DPS; without them no run starts (a raid
   sim may fill DPS slots with extra tanks or healers).
 - **Party level**: a dungeon's minimum level only lets a party in; players run it a few levels under its maximum. A
   5-player dungeon is picked for a tank at least `TankLevelsBelowMax` (3) levels under its `max_level` (never under

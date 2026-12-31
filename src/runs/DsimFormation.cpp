@@ -122,6 +122,22 @@ namespace PBDSim
 
         constexpr std::size_t MaxTanksTried = 5;   // per formation attempt
 
+        // Group::AddMember does not go through the invitation, so playerbots keeps the ungrouped
+        // strategies it gave the recruits: a priest, shaman or paladin healer would play its solo
+        // DPS one the whole run. Rebuilt now that every bot is grouped, before mod-dungeon-clear
+        // starts (it replays its own strategies after a reset anyway).
+        void ResetGroupedStrategies(Run const& run)
+        {
+            for (ObjectGuid const& g : run.members)
+            {
+                Player* m = ObjectAccessor::FindPlayer(g);
+                if (!m || IsHumanPlayer(m))
+                    continue;
+                if (PlayerbotAI* ai = GET_PLAYERBOT_AI(m))
+                    ai->ResetStrategies();
+            }
+        }
+
         bool FormRealRun(std::vector<Cand*> const& chosen, DungeonTemplate const& dungeon)
         {
             Player* leader = chosen.front()->player;
@@ -164,6 +180,7 @@ namespace PBDSim
                 return false;
             }
             HoldRandomBotUpdates(run);   // before any AI tick: almost every recruit carries the flag
+            ResetGroupedStrategies(run);
 
             run.guildId = ComputeGroupGuild(run.members, run.leaderGuid);
             ResolveInstanceStart(dungeon, run.sx, run.sy, run.sz, run.so);

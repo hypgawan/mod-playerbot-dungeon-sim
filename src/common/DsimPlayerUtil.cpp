@@ -16,7 +16,8 @@ namespace PBDSim
 
     BotRole RoleOf(Player* p)
     {
-        return PlayerbotAI::IsTank(p) ? BotRole::Tank : PlayerbotAI::IsHeal(p) ? BotRole::Healer : BotRole::Dps;
+        return PlayerbotAI::IsTank(p) ? BotRole::Tank
+            : PlayerbotAI::IsHeal(p, /*bySpec*/ true) ? BotRole::Healer : BotRole::Dps;
     }
 
     Cand MakeCand(Player* p)
@@ -27,7 +28,7 @@ namespace PBDSim
         c.level = p->GetLevel();
         c.team = uint8(p->GetTeamId());
         c.tank = PlayerbotAI::IsTank(p);
-        c.heal = PlayerbotAI::IsHeal(p);
+        c.heal = PlayerbotAI::IsHeal(p, /*bySpec*/ true);   // see RoleOf
         return c;
     }
 
