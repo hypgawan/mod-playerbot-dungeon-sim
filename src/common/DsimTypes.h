@@ -112,6 +112,8 @@ namespace PBDSim
         uint32 wipes = 0;             // wipes revived at the entrance so far
         bool resumePending = false;   // revived after dungeon-clear stopped; resume on the next sample
         std::vector<uint32> stuckMs;  // per member (same index as members): time left behind the tank
+        std::vector<uint32> staleMs;  // per member: time holding a stale target (see RescueStuckMembers)
+        std::vector<uint32> staleDrops;   // per member: stale targets dropped without a teleport since
         uint32 bossesKilled = 0;      // last sampled boss progress
         uint32 bossesTotal = 0;
         bool bossBaselineSet = false; // the first sample is a baseline, not a kill

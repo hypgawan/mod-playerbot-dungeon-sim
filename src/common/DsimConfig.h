@@ -76,6 +76,8 @@ namespace PBDSim
         uint32 MaxWipes = 3;                   // all-bot party revived at the entrance this many times (0 = never)
         uint32 StuckMemberSeconds = 120;       // bring back a bot left far from the tank this long (0 = off)
         float  StuckMemberYards = 40.0f;       // ... farther than this
+        uint32 StaleTargetSeconds = 30;        // drop the stale target of an out-of-combat bot after this long (0 = off)
+        float  StaleTargetYards = 20.0f;       // ... and teleport it to the tank when farther than this
 
         // ---- social / LFG ----
         bool   AnnounceLfgChat = true;         // bots post in the LFG channel when forming

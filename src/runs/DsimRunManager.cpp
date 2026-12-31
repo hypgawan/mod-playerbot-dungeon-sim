@@ -429,6 +429,8 @@ namespace PBDSim
             run.progressMs = 0;   // a fresh start from the entrance, not a stall
             run.wipeDeadMs = 0;
             run.stuckMs.assign(run.members.size(), 0);   // everyone stands at the entrance now
+            run.staleMs.assign(run.members.size(), 0);
+            run.staleDrops.assign(run.members.size(), 0);
             std::string const note = what + " (" + std::to_string(run.wipes) + " of " +
                 std::to_string(Cfg().MaxWipes) + " allowed): revived at the entrance";
             Note(run, note);
@@ -563,6 +565,8 @@ namespace PBDSim
             run.progressMs = 0;
             run.stallReported = false;
             run.stuckMs.assign(run.members.size(), 0);   // everyone stands at the entrance now
+            run.staleMs.assign(run.members.size(), 0);
+            run.staleDrops.assign(run.members.size(), 0);
             std::string const note = "No progress for " + std::to_string(minutes) + " min (" +
                 std::to_string(run.stallRecoveries) + " of " + std::to_string(Cfg().MaxStallRecoveries) +
                 " allowed): restarted from the entrance";

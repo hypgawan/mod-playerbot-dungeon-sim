@@ -173,6 +173,37 @@ namespace DsimRobust
         return seconds > 0 && stuckMs >= seconds * 1000u;
     }
 
+    // A bot holding a stale target: alive, out of combat, nobody attacking it, yet its victim is a
+    // living mob it never fights (out of reach, on another floor). mod-dungeon-clear counts that
+    // victim as a fight, which freezes its own stranded recovery, and its tank waits for the bot.
+    struct StaleTarget
+    {
+        bool isBot = false;
+        bool movable = false;
+        bool sameInstance = false;
+        bool inCombat = false;
+        bool hasAttackers = false;
+        bool victimAlive = false;   // has a victim, and it is alive
+        float distYards = 0.0f;     // centre to centre, to the tank
+        std::uint32_t drops = 0;    // targets already dropped for this bot without a teleport since
+    };
+    inline bool HasStaleTarget(StaleTarget const& s)
+    {
+        return s.isBot && s.movable && s.sameInstance && !s.inCombat && !s.hasAttackers && s.victimAlive;
+    }
+
+    // Once the stale target has lasted `seconds` (0 = off): drop it where the bot stands when it is
+    // within `maxYards` of the tank, else teleport the bot to the tank. A bot that picks a stale
+    // target again after a drop is teleported, whatever the distance.
+    enum class StaleAction { None, DropTarget, BringBack };
+    inline StaleAction DecideStaleTarget(StaleTarget const& s, std::uint32_t staleMs, std::uint32_t seconds,
+                                         float maxYards)
+    {
+        if (!HasStaleTarget(s) || !StuckLongEnough(staleMs, seconds))
+            return StaleAction::None;
+        return (s.distYards > maxYards || s.drops > 0) ? StaleAction::BringBack : StaleAction::DropTarget;
+    }
+
     // Party composition. `Role` is one candidate of the pool (same team and level band as the
     // tank, the tank itself left out). PickRoster returns the pool indices that fill `slots`:
     // one healer first, then pure DPS, and extra tanks or healers only when DPS run out (a

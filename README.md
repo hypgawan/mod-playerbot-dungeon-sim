@@ -187,6 +187,10 @@ The module never leaves bots stuck in a dungeon, and never moves a real player.
 - **Bots left behind**: a bot that stays more than `Safety.StuckMemberYards` (40) from the tank for
   `Safety.StuckMemberSeconds` (120) is taken out of combat and teleported to the tank. This backs up
   mod-dungeon-clear's own recovery; it waits while the tank fights or someone is dead.
+- **Bots holding a stale target**: a bot out of combat that keeps a living mob as its target for
+  `Safety.StaleTargetSeconds` (30) drops it, or is teleported to the tank when it is more than
+  `Safety.StaleTargetYards` (20) away or does it again. mod-dungeon-clear counts that target as a fight, so its own
+  recovery would never move the bot.
 - **Dead bots at the end** are revived before they are sent home.
 - **Bad settings**: out-of-range values are corrected at load, with a warning in the log.
 

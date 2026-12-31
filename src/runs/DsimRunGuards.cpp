@@ -71,10 +71,10 @@ namespace PBDSim
                 p->GetCharmGUID().IsEmpty();
         }
 
-        // Ends whatever holds the bot where it is, then moves it beside the owner. Same reset as
-        // dungeon-clear's own relocations (threat, combat, target), plus playerbots' loot target and
-        // loot list: a bot stuck on loot would otherwise walk straight back to the corpse.
-        void BringBack(Player* m, Player* owner, uint32 index)
+        // Ends whatever holds the bot where it is. Same reset as dungeon-clear's own relocations
+        // (threat, combat, target), plus playerbots' loot target and loot list: a bot stuck on loot
+        // would otherwise walk straight back to the corpse.
+        void DropHold(Player* m)
         {
             m->GetThreatMgr().ClearAllThreat();
             m->CombatStop(true);
@@ -87,10 +87,16 @@ namespace PBDSim
                     if (LootObjectStack* loot = ctx->GetValue<LootObjectStack*>("available loot")->Get())
                         loot->Clear();
             }
+            m->GetMotionMaster()->Clear();   // else a chase towards the dropped target goes on
+        }
+
+        // DropHold, then moves the bot beside the owner.
+        void BringBack(Player* m, Player* owner, uint32 index)
+        {
+            DropHold(m);
             // Fanned out around the owner, like dungeon-clear's stranded recovery.
             float const angle = owner->GetOrientation() + float(index) * 0.7f;
             float const off = 1.5f + 0.5f * float(index);
-            m->GetMotionMaster()->Clear();
             m->NearTeleportTo(owner->GetPositionX() + std::cos(angle) * off,
                 owner->GetPositionY() + std::sin(angle) * off, owner->GetPositionZ(), m->GetOrientation(),
                 /*casting*/ false, /*vehicleTeleport*/ false, /*withPet*/ true);
@@ -162,11 +168,16 @@ namespace PBDSim
 
     void RescueStuckMembers(Run& run, uint32 elapsedMs, bool anyMemberDead)
     {
-        if (run.stuckMs.size() != run.members.size())
-            run.stuckMs.assign(run.members.size(), 0);
+        std::size_t const n = run.members.size();
+        if (run.stuckMs.size() != n)
+            run.stuckMs.assign(n, 0);
+        if (run.staleMs.size() != n)
+            run.staleMs.assign(n, 0);
+        if (run.staleDrops.size() != n)
+            run.staleDrops.assign(n, 0);
 
         DsimRobust::StuckGate gate;
-        gate.enabled = Cfg().StuckMemberSeconds > 0;
+        gate.enabled = Cfg().StuckMemberSeconds > 0 || Cfg().StaleTargetSeconds > 0;
         gate.anyMemberDead = anyMemberDead;
         Player* owner = nullptr;
         if (gate.enabled)
@@ -182,18 +193,71 @@ namespace PBDSim
             return;   // the timers hold: a fight or a rez does not reset them, nor add to them
 
         uint32 moved = 0;
-        for (std::size_t i = 0; i < run.members.size(); ++i)
+        for (std::size_t i = 0; i < n; ++i)
         {
             Player* m = ObjectAccessor::FindPlayer(run.members[i]);
             DsimRobust::StuckMember sm;
+            DsimRobust::StaleTarget st;
+            Unit* victim = nullptr;
             if (m && m != owner && m->IsInWorld())
             {
                 sm.isBot = !IsHumanPlayer(m);
                 sm.movable = m->IsAlive() && !m->HasPlayerFlag(PLAYER_FLAGS_GHOST) && Movable(m);
                 sm.sameInstance = OnInstanceMap(m, run.mapId) && SameInstance(m, owner);
                 if (sm.sameInstance)
-                    sm.distYards = owner->GetDistance(m);
+                {
+                    // Centre to centre: GetDistance takes off both combat reaches (3 yd for two
+                    // players), and a bot 42.9 yd away read 39.9 against the 40 yd limit.
+                    sm.distYards = owner->GetExactDist(m);
+                    victim = m->GetVictim();
+                    st.inCombat = m->IsInCombat();
+                    st.hasAttackers = !m->getAttackers().empty();
+                    st.victimAlive = victim && victim->IsInWorld() && victim->GetMap() == m->GetMap() &&
+                        victim->IsAlive();
+                }
+                st.isBot = sm.isBot;
+                st.movable = sm.movable;
+                st.sameInstance = sm.sameInstance;
+                st.distYards = sm.distYards;
+                st.drops = run.staleDrops[i];
             }
+
+            // A bot holding a stale target first: it also keeps mod-dungeon-clear's own stranded
+            // recovery from running (that target reads as a fight there).
+            if (!DsimRobust::HasStaleTarget(st))
+                run.staleMs[i] = 0;
+            else
+            {
+                run.staleMs[i] += elapsedMs;
+                DsimRobust::StaleAction const act = DsimRobust::DecideStaleTarget(st, run.staleMs[i],
+                    Cfg().StaleTargetSeconds, Cfg().StaleTargetYards);
+                if (act != DsimRobust::StaleAction::None)
+                {
+                    std::string const target = victim->GetName() + " (entry " + std::to_string(victim->GetEntry()) +
+                        ", " + std::to_string(int(m->GetExactDist(victim))) + " yd)";
+                    std::string const held = std::to_string(run.staleMs[i] / IN_MILLISECONDS) + " s out of combat";
+                    run.staleMs[i] = 0;
+                    std::string note;
+                    if (act == DsimRobust::StaleAction::DropTarget)
+                    {
+                        DropHold(m);
+                        ++run.staleDrops[i];
+                        note = "Made " + m->GetName() + " drop its target " + target + " (" + held + ")";
+                    }
+                    else
+                    {
+                        BringBack(m, owner, moved++);
+                        run.staleDrops[i] = 0;
+                        run.stuckMs[i] = 0;
+                        note = "Brought " + m->GetName() + " back to " + owner->GetName() + " (" +
+                            std::to_string(int(sm.distYards)) + " yd away, held target " + target + ", " + held + ")";
+                    }
+                    Note(run, note);
+                    LOG_INFO("module", "[DungeonSim] Run #{} {}: {}.", run.id, run.name, note);
+                    continue;
+                }
+            }
+
             if (!DsimRobust::LeftBehind(sm, Cfg().StuckMemberYards))
             {
                 run.stuckMs[i] = 0;
@@ -203,6 +267,8 @@ namespace PBDSim
             if (!DsimRobust::StuckLongEnough(run.stuckMs[i], Cfg().StuckMemberSeconds))
                 continue;
             run.stuckMs[i] = 0;
+            run.staleMs[i] = 0;
+            run.staleDrops[i] = 0;
 
             float const dist = sm.distYards;
             BringBack(m, owner, moved++);

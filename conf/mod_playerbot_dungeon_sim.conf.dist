@@ -545,11 +545,37 @@ PlayerbotDungeonSim.Safety.StuckMemberSeconds = 120
 
 #
 #    PlayerbotDungeonSim.Safety.StuckMemberYards
-#        Distance from the tank past which a bot counts as left behind (see StuckMemberSeconds).
-#        Kept above mod-dungeon-clear's DungeonClear.PartyMaxSpread (25) so a bot it is still
+#        Distance from the tank past which a bot counts as left behind (see StuckMemberSeconds),
+#        measured centre to centre. Kept above mod-dungeon-clear's DungeonClear.PartyMaxSpread (25) so a bot it is still
 #        waiting for in the normal way is not moved. Allowed range: 30 to 200.
 #
 #        Default: 40
 #
 
 PlayerbotDungeonSim.Safety.StuckMemberYards = 40
+
+#
+#    PlayerbotDungeonSim.Safety.StaleTargetSeconds
+#        A bot of the run that is out of combat, with nothing attacking it, but keeps a living mob as
+#        its target for this many seconds (a mob it cannot reach, often on another floor) drops that
+#        target. If it stands farther than StaleTargetYards from the tank, or picks a stale target
+#        again after a drop, it is teleported to the tank instead. mod-dungeon-clear reads such a
+#        target as a fight, so without this its tank can wait for the bot until the run stalls.
+#        Same limits as StuckMemberSeconds: never while the tank fights or a party member is dead,
+#        never a real player or a bot on a vehicle. 0 = off. Allowed range: 0 to 3600.
+#
+#        Default: 30
+#
+
+PlayerbotDungeonSim.Safety.StaleTargetSeconds = 30
+
+#
+#    PlayerbotDungeonSim.Safety.StaleTargetYards
+#        Distance from the tank (centre to centre) past which a bot holding a stale target is
+#        teleported to the tank rather than only made to drop the target (see StaleTargetSeconds).
+#        Allowed range: 5 to 200.
+#
+#        Default: 20
+#
+
+PlayerbotDungeonSim.Safety.StaleTargetYards = 20

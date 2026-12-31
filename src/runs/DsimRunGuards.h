@@ -49,7 +49,10 @@ namespace PBDSim
     // loot target dropped, and teleported next to the owner. The clock only runs while the owner
     // is alive, not fighting, the clear is not paused / pulling / fighting and nobody is dead
     // (`anyMemberDead`, inside the instance); it holds otherwise. Never moves a human or a rider.
-    // World thread only.
+    // On the same clock, a bot out of combat that keeps a living victim nobody fights for
+    // Safety.StaleTargetSeconds drops it, or is teleported to the owner when it stands farther
+    // than Safety.StaleTargetYards (or picked a stale target again after a drop). Distances are
+    // centre to centre. World thread only.
     void RescueStuckMembers(Run& run, uint32 elapsedMs, bool anyMemberDead);
 
     // Brings a dead bot back to life where it stands (no resurrection sickness, corpse to bones):

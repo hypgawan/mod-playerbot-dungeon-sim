@@ -121,6 +121,26 @@ int main()
     y = m; y.sameInstance = false;            CHECK(!LeftBehind(y, 40.f));
     CHECK(StuckLongEnough(120000, 120) && !StuckLongEnough(119999, 120) && !StuckLongEnough(999999, 0));
 
+    // Stale target (DMW #4: Meangimo out of combat, living victim at 23 yd, 42.9 yd from the tank).
+    {
+        StaleTarget s;
+        s.isBot = true; s.movable = true; s.sameInstance = true; s.victimAlive = true; s.distYards = 42.9f;
+        CHECK(HasStaleTarget(s));
+        CHECK(DecideStaleTarget(s, 30000, 30, 20.f) == StaleAction::BringBack);
+        CHECK(DecideStaleTarget(s, 29999, 30, 20.f) == StaleAction::None);      // not long enough
+        CHECK(DecideStaleTarget(s, 999999, 0, 20.f) == StaleAction::None);      // off
+        StaleTarget n = s; n.distYards = 12.f;
+        CHECK(DecideStaleTarget(n, 30000, 30, 20.f) == StaleAction::DropTarget);
+        n.drops = 1;                                                            // came back after a drop
+        CHECK(DecideStaleTarget(n, 30000, 30, 20.f) == StaleAction::BringBack);
+        n = s; n.inCombat = true;      CHECK(!HasStaleTarget(n));                // a real fight
+        n = s; n.hasAttackers = true;  CHECK(!HasStaleTarget(n));
+        n = s; n.victimAlive = false;  CHECK(!HasStaleTarget(n));                // no victim, or a dead one
+        n = s; n.isBot = false;        CHECK(!HasStaleTarget(n));                // never a human
+        n = s; n.movable = false;      CHECK(!HasStaleTarget(n));
+        n = s; n.sameInstance = false; CHECK(!HasStaleTarget(n));
+    }
+
     // Roster: one healer, then pure DPS, extra tanks / healers only as a fallback.
     {
         bool heal = false;
