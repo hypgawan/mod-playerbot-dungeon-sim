@@ -3,6 +3,7 @@
 
 // Handlers of `.dngsim mission *` (registered by the module's command script).
 
+#include "ChatCommandTags.h"
 #include "Define.h"
 #include "Optional.h"
 
@@ -14,7 +15,7 @@ namespace PBDSim
 {
     bool HandleMissionRoster(ChatHandler* handler);
     bool HandleMissionDungeons(ChatHandler* handler);
-    bool HandleMissionSend(ChatHandler* handler, uint32 dungeonId);
+    bool HandleMissionSend(ChatHandler* handler, uint32 dungeonId, Acore::ChatCommands::Tail names);
     bool HandleMissionStatus(ChatHandler* handler);
     bool HandleMissionDetail(ChatHandler* handler, Optional<std::string> idArg);
 }

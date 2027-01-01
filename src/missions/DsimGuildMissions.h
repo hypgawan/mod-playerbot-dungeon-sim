@@ -29,8 +29,17 @@ namespace PBDSim
     // True when the bot is a member of an open mission.
     bool BotInGuildMission(uint32 guid);
 
-    // Dispatches a mission for `owner`'s guild. On failure `error` says why, for the player.
-    bool StartGuildMission(Player* owner, uint32 dungeonId, GuildMission& created, std::string& error);
+    // A bot of `owner`'s guild shown on the mission board: online, on a prefixed bot account, not a self-bot.
+    bool IsGuildBoardBot(Player* owner, Player* bot);
+
+    // A board bot that can leave now: free (no run, no group, not reserved) and in no open mission.
+    bool IsMissionBotIdle(Player* bot);
+
+    // Dispatches a mission for `owner`'s guild. With no `names` the server picks the party; otherwise
+    // `names` are the five bots the player picked (1 tank, 1 healer, 3 DPS, each idle and within the
+    // dungeon's level range). On failure `error` says why, for the player.
+    bool StartGuildMission(Player* owner, uint32 dungeonId, std::vector<std::string> const& names,
+        GuildMission& created, std::string& error);
 }
 
 #endif

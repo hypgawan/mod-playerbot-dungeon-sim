@@ -1,0 +1,91 @@
+#ifndef MOD_PLAYERBOT_DUNGEON_SIM_MISSION_PARTY_H
+#define MOD_PLAYERBOT_DUNGEON_SIM_MISSION_PARTY_H
+
+// Party rules of a guild mission whose bots the player picked by name (`.dngsim mission send <id> <5 names>`).
+// Pure logic with no AzerothCore dependency, unit-tested in tools/test_mission_party.cpp.
+// Missions are simulated, so only the composition is enforced here: exactly one tank, one healer and
+// three DPS, five distinct bots. Each bot's own eligibility (guild, idle, level range) is checked by
+// the caller before it gets here.
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace DsimMissionParty
+{
+    // Role values match PBDSim::BotRole.
+    constexpr std::uint8_t RoleTank = 1;
+    constexpr std::uint8_t RoleHealer = 2;
+    constexpr std::uint8_t RoleDps = 3;
+
+    constexpr std::size_t PartySize = 5;
+
+    struct Member
+    {
+        std::uint32_t guid = 0;
+        std::uint8_t role = 0;
+    };
+
+    enum class Check
+    {
+        Ok,
+        WrongSize,    // not exactly PartySize members
+        Duplicate,    // the same bot twice
+        WrongRoles    // not 1 tank, 1 healer, 3 DPS
+    };
+
+    // Splits the names after the dungeon id on spaces (any run of spaces or tabs).
+    inline std::vector<std::string> SplitNames(std::string_view args)
+    {
+        std::vector<std::string> out;
+        std::size_t i = 0;
+        while (i < args.size())
+        {
+            while (i < args.size() && (args[i] == ' ' || args[i] == '\t'))
+                ++i;
+            std::size_t const start = i;
+            while (i < args.size() && args[i] != ' ' && args[i] != '\t')
+                ++i;
+            if (i > start)
+                out.emplace_back(args.substr(start, i - start));
+        }
+        return out;
+    }
+
+    inline Check CheckParty(std::vector<Member> const& party)
+    {
+        if (party.size() != PartySize)
+            return Check::WrongSize;
+        for (std::size_t a = 0; a < party.size(); ++a)
+            for (std::size_t b = a + 1; b < party.size(); ++b)
+                if (party[a].guid == party[b].guid)
+                    return Check::Duplicate;
+        std::size_t tanks = 0, healers = 0, dps = 0;
+        for (Member const& m : party)
+        {
+            if (m.role == RoleTank)
+                ++tanks;
+            else if (m.role == RoleHealer)
+                ++healers;
+            else if (m.role == RoleDps)
+                ++dps;
+        }
+        return tanks == 1 && healers == 1 && dps == 3 ? Check::Ok : Check::WrongRoles;
+    }
+
+    inline char const* Describe(Check c)
+    {
+        switch (c)
+        {
+            case Check::Ok: return "ok";
+            case Check::WrongSize: return "Pick exactly five bots.";
+            case Check::Duplicate: return "The same bot is picked twice.";
+            case Check::WrongRoles: return "The party needs 1 tank, 1 healer and 3 DPS.";
+        }
+        return "Invalid party.";
+    }
+}
+
+#endif

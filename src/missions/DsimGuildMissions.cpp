@@ -5,17 +5,21 @@
 #include "QueryResult.h"
 #include "GameTime.h"
 #include "Log.h"
+#include "ObjectMgr.h"
 #include "ObjectAccessor.h"
 #include "Player.h"
 #include "PlayerbotAI.h"
 #include "Playerbots.h"
 #include "Random.h"
+#include "StringFormat.h"
 
 #include "common/DsimConfig.h"
 #include "common/DsimPlayerUtil.h"
 #include "common/DsimRobust.h"
 #include "compat/BotActivityRegistry.h"
 #include "content/DsimContent.h"
+#include "missions/DsimMissionParty.h"
+#include "monitoring/DsimMonitorUtil.h"
 #include "rewards/DsimLoot.h"
 #include "runs/DsimRunManager.h"
 
@@ -157,7 +161,124 @@ namespace PBDSim
             [](GuildMission const& m) { return m.rewarded.size() == m.members.size(); }), g_guildMissions.end());
     }
 
-    bool StartGuildMission(Player* owner, uint32 dungeonId, GuildMission& created, std::string& error)
+    bool IsGuildBoardBot(Player* owner, Player* bot)
+    {
+        return owner && bot && owner->GetGuildId() && bot->GetGuildId() == owner->GetGuildId() &&
+            IsPrefixedBotAccount(bot) && GET_PLAYERBOT_AI(bot) && !IsSelfBot(bot);
+    }
+
+    bool IsMissionBotIdle(Player* bot)
+    {
+        return IsBotFree(bot) && !BotInGuildMission(bot->GetGUID().GetCounter());
+    }
+
+    namespace
+    {
+        bool InLevelRange(Player* bot, DungeonTemplate const& dungeon)
+        {
+            return bot->GetLevel() >= dungeon.minLevel && bot->GetLevel() <= dungeon.maxLevel;
+        }
+
+        // The server's own pick: the first idle tank and healer in range, then any three others.
+        bool PickParty(Player* owner, DungeonTemplate const& dungeon, std::vector<DsimMissionParty::Member>& party,
+            std::string& error)
+        {
+            std::vector<Cand> eligible;
+            std::shared_lock<std::shared_mutex> lock(*HashMapHolder<Player>::GetLock());
+            for (auto const& pair : ObjectAccessor::GetPlayers())
+            {
+                Player* bot = pair.second;
+                if (!IsGuildBoardBot(owner, bot) || !IsMissionBotIdle(bot) || !InLevelRange(bot, dungeon))
+                    continue;
+                eligible.push_back(MakeCand(bot));
+            }
+            lock.unlock();
+
+            Cand* tank = nullptr;
+            Cand* healer = nullptr;
+            for (Cand& c : eligible)
+                if (!tank && c.tank)
+                    tank = &c;
+            for (Cand& c : eligible)
+                if (&c != tank && !healer && c.heal)
+                    healer = &c;
+            if (!tank || !healer)
+            {
+                error = "Need an idle eligible tank and healer in your guild.";
+                return false;
+            }
+
+            party.push_back({ tank->guid.GetCounter(), uint8(BotRole::Tank) });
+            party.push_back({ healer->guid.GetCounter(), uint8(BotRole::Healer) });
+            for (Cand& c : eligible)
+            {
+                if (party.size() >= DefaultGroupSize)
+                    break;
+                if (&c != tank && &c != healer)
+                    party.push_back({ c.guid.GetCounter(), uint8(BotRole::Dps) });
+            }
+            if (party.size() < DefaultGroupSize)
+            {
+                error = "Need five idle eligible guild bots in the dungeon's level range.";
+                return false;
+            }
+            return true;
+        }
+
+        // The player's pick: every named bot must be an idle board bot in range, and the five together
+        // must make 1 tank, 1 healer and 3 DPS by the role the roster shows (RoleOf).
+        bool CheckPickedParty(Player* owner, DungeonTemplate const& dungeon, std::vector<std::string> const& names,
+            std::vector<DsimMissionParty::Member>& party, std::string& error)
+        {
+            if (names.size() != DsimMissionParty::PartySize)
+            {
+                error = DsimMissionParty::Describe(DsimMissionParty::Check::WrongSize);
+                return false;
+            }
+            std::string roles;
+            for (std::string const& raw : names)
+            {
+                std::string name = raw;
+                if (!normalizePlayerName(name))
+                {
+                    error = Acore::StringFormat("Invalid bot name: {}.", raw);
+                    return false;
+                }
+                Player* bot = ObjectAccessor::FindPlayerByName(name);
+                if (!IsGuildBoardBot(owner, bot))
+                {
+                    error = Acore::StringFormat("{} is not an online bot of your guild.", name);
+                    return false;
+                }
+                if (!IsMissionBotIdle(bot))
+                {
+                    error = Acore::StringFormat("{} is busy.", name);
+                    return false;
+                }
+                if (!InLevelRange(bot, dungeon))
+                {
+                    error = Acore::StringFormat("{} is level {}, outside {}-{}.", name, uint32(bot->GetLevel()),
+                        uint32(dungeon.minLevel), uint32(dungeon.maxLevel));
+                    return false;
+                }
+                uint8 const role = uint8(RoleOf(bot));
+                party.push_back({ bot->GetGUID().GetCounter(), role });
+                roles += Acore::StringFormat("{}{} {}", roles.empty() ? "" : ", ", name, DsimMon::RoleName(role));
+            }
+            DsimMissionParty::Check const check = DsimMissionParty::CheckParty(party);
+            if (check != DsimMissionParty::Check::Ok)
+            {
+                error = DsimMissionParty::Describe(check);
+                if (check == DsimMissionParty::Check::WrongRoles)
+                    error += " Picked: " + roles + ".";
+                return false;
+            }
+            return true;
+        }
+    }
+
+    bool StartGuildMission(Player* owner, uint32 dungeonId, std::vector<std::string> const& names,
+        GuildMission& created, std::string& error)
     {
         if (!Cfg().GuildMissionsEnabled)
         {
@@ -177,50 +298,10 @@ namespace PBDSim
             return false;
         }
 
-        std::vector<Cand> eligible;
-        std::shared_lock<std::shared_mutex> lock(*HashMapHolder<Player>::GetLock());
-        for (auto const& pair : ObjectAccessor::GetPlayers())
-        {
-            Player* bot = pair.second;
-            if (!bot || bot->GetGuildId() != owner->GetGuildId() || !IsPrefixedBotAccount(bot))
-                continue;
-            if (!GET_PLAYERBOT_AI(bot) || IsSelfBot(bot) || !IsBotFree(bot))
-                continue;
-            if (BotInGuildMission(bot->GetGUID().GetCounter()))
-                continue;
-            if (bot->GetLevel() < dungeon.minLevel || bot->GetLevel() > dungeon.maxLevel)
-                continue;
-            eligible.push_back(MakeCand(bot));
-        }
-        lock.unlock();
-
-        Cand* tank = nullptr;
-        Cand* healer = nullptr;
-        for (Cand& c : eligible)
-            if (!tank && c.tank)
-                tank = &c;
-        for (Cand& c : eligible)
-            if (&c != tank && !healer && c.heal)
-                healer = &c;
-        if (!tank || !healer)
-        {
-            error = "Need an idle eligible tank and healer in your guild.";
+        std::vector<DsimMissionParty::Member> party;
+        if (names.empty() ? !PickParty(owner, dungeon, party, error)
+                          : !CheckPickedParty(owner, dungeon, names, party, error))
             return false;
-        }
-
-        std::vector<Cand*> party = { tank, healer };
-        for (Cand& c : eligible)
-        {
-            if (party.size() >= DefaultGroupSize)
-                break;
-            if (&c != tank && &c != healer)
-                party.push_back(&c);
-        }
-        if (party.size() < DefaultGroupSize)
-        {
-            error = "Need five idle eligible guild bots in the dungeon's level range.";
-            return false;
-        }
 
         uint32 const now = uint32(GameTime::GetGameTime().count());
         created.id = uint64(now) * 1000u + g_missionSerial++;
@@ -231,18 +312,17 @@ namespace PBDSim
         created.startedAt = now;
         created.endsAt = now + urand(Cfg().GuildMissionMinSeconds, Cfg().GuildMissionMaxSeconds);
         SaveGuildMission(created, 0);
-        for (Cand* c : party)
+        for (DsimMissionParty::Member const& m : party)
         {
-            uint32 const guid = c->guid.GetCounter();
-            uint8 const role = uint8(c == tank ? BotRole::Tank : c == healer ? BotRole::Healer : BotRole::Dps);
-            created.members.push_back(guid);
-            created.roles[guid] = role;
-            SaveGuildMissionMember(created.id, guid, role, false);
-            BotActivity::Reserve(guid);
+            created.members.push_back(m.guid);
+            created.roles[m.guid] = m.role;
+            SaveGuildMissionMember(created.id, m.guid, m.role, false);
+            BotActivity::Reserve(m.guid);
         }
         g_guildMissions.push_back(created);
-        LOG_INFO("module", "[DungeonSim] Guild mission #{} dispatched to {} by {} (guild {}, {} seconds).",
-            created.id, created.dungeonName, owner->GetName(), created.guildId, created.endsAt - now);
+        LOG_INFO("module", "[DungeonSim] Guild mission #{} dispatched to {} by {} (guild {}, {} seconds, {}).",
+            created.id, created.dungeonName, owner->GetName(), created.guildId, created.endsAt - now,
+            names.empty() ? "auto pick" : "player pick");
         return true;
     }
 }

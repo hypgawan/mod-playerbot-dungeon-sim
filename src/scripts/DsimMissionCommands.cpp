@@ -15,6 +15,7 @@
 #include "common/DsimPlayerUtil.h"
 #include "content/DsimContent.h"
 #include "missions/DsimGuildMissions.h"
+#include "missions/DsimMissionParty.h"
 #include "monitoring/DsimMonitor.h"
 #include "monitoring/DsimMonitorUtil.h"
 #include "rewards/DsimLoot.h"
@@ -41,15 +42,12 @@ namespace PBDSim
         for (auto const& pair : ObjectAccessor::GetPlayers())
         {
             Player* bot = pair.second;
-            if (!bot || bot->GetGuildId() != owner->GetGuildId() || !IsPrefixedBotAccount(bot))
-                continue;
-            PlayerbotAI* ai = GET_PLAYERBOT_AI(bot);
-            if (!ai || IsSelfBot(bot))
+            if (!IsGuildBoardBot(owner, bot))
                 continue;
             char const* role = DsimMon::RoleName(uint8(RoleOf(bot)));
-            bool const busy = !IsBotFree(bot) || BotInGuildMission(bot->GetGUID().GetCounter());
-            handler->PSendSysMessage("GBM|ROSTER|{}|{}|{}|{}", bot->GetName(), uint32(bot->GetLevel()), role,
-                busy ? "busy" : "ready");
+            // GBM|ROSTER|name|level|role|ready|classId (classId is an extra: older addons ignore it)
+            handler->PSendSysMessage("GBM|ROSTER|{}|{}|{}|{}|{}", bot->GetName(), uint32(bot->GetLevel()), role,
+                IsMissionBotIdle(bot) ? "ready" : "busy", uint32(bot->getClass()));
             ++count;
         }
         handler->PSendSysMessage("GBM|ROSTER_END|{}", count);
@@ -84,11 +82,12 @@ namespace PBDSim
         return true;
     }
 
-    bool HandleMissionSend(ChatHandler* handler, uint32 dungeonId)
+    // `.dngsim mission send <dungeonId> [name1 .. name5]`: without names the server picks the party.
+    bool HandleMissionSend(ChatHandler* handler, uint32 dungeonId, Acore::ChatCommands::Tail names)
     {
         GuildMission mission;
         std::string error;
-        if (!StartGuildMission(handler->GetPlayer(), dungeonId, mission, error))
+        if (!StartGuildMission(handler->GetPlayer(), dungeonId, DsimMissionParty::SplitNames(names), mission, error))
         {
             handler->PSendSysMessage("GBM|ERROR|{}", error);
             return true;

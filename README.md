@@ -103,6 +103,8 @@ Then rebuild (step 2). New settings appear in the `.conf.dist` files: copy the o
 - **Personal loot for support bots.** In a real player's group, bots get their own roll on every kill, without
   touching the player's loot.
 - **Guild Bot Missions.** From the addon, send five of your guild's bots on a timed mission; they come back with loot.
+  Let the server pick the party, or pick the five bots yourself (1 tank, 1 healer, 3 DPS in the dungeon's level range)
+  and save the party as a roster to send it again in one click.
 - **A living world.** Forming groups advertise in the LFG channel (optionally Trade and General), and a real player
   can join a forming run with `.dngsim join`.
 
@@ -120,7 +122,7 @@ Everything is tunable in `conf/mod_playerbot_dungeon_sim.conf.dist`.
 | `.dngsim cleanup strays [dry]` | GM | Send home bots standing alone in a dungeon (no run, no human in the group) |
 | `.dngsim join [runId]` | Player | Join a forming 5-man |
 | `.dngsim mission roster` | Player | List the eligible bots of your guild |
-| `.dngsim mission send <templateId>` | Player | Send a five-bot party on a mission |
+| `.dngsim mission send <templateId> [names]` | Player | Send a five-bot party on a mission; optionally pick the five bots by name |
 | `.dngsim mission status` | Player | Show your guild's active missions |
 | `.dngsim mission detail <missionId>` | Player | Detail of one mission, for addons |
 
@@ -239,6 +241,15 @@ GBM|MDETAIL_END|<missionId>
 
 `role`: `1` tank, `2` healer, `3` dps, `0` unknown. Errors: `GBM|ERROR|<text>`. `.dngsim mission status` lines end
 with `<totalSeconds>|<dungeonId>`.
+
+`.dngsim mission roster` lists the guild's bots between `GBM|ROSTER_BEGIN` and `GBM|ROSTER_END|<count>`, one
+`GBM|ROSTER|<name>|<level>|<role tank/healer/dps>|<ready/busy>|<classId>` per bot.
+
+`.dngsim mission send <templateId> <tank> <healer> <dps> <dps> <dps>` sends the five named bots (any order). Each must
+be an idle bot of your guild within the dungeon's level range, and together they must be 1 tank, 1 healer and 3 DPS
+by the role the roster shows. Without names the server picks the party. Success: `GBM|DISPATCHED|<missionId>|<dungeon>|<endsAt>|<members>`.
+
+New fields are only ever appended to a line, so an older addon keeps working with a newer server.
 
 **mod-dungeon-clear API** used by this module (`DungeonClearControl.h` in the fork):
 `StartAutonomousClear`, `IsClearActive`, `DescribeClear`, `RegroupAtEntrance`, `ResumeAfterWipe`.
