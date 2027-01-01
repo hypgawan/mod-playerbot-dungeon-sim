@@ -59,10 +59,7 @@ DungeonClear.AllowAutonomousBotRuns = 1
 Without this line no dungeon run ever starts. It only affects parties made of bots: a party with a real player is
 never started this way.
 
-**5. Database: nothing to do.** The tables are created automatically at the next start, as long as
-`Updates.EnableDatabases` in `worldserver.conf` is left at its default (`7`).
-
-**6. Start the worldserver.** About two minutes after the start, the console (and `Server.log`) shows the first runs:
+**5. Start the worldserver.** About two minutes after the start, the console (and `Server.log`) shows the first runs:
 
 ```
 [DungeonSim] Real run #1 Wailing Caverns (map 43) - 5 bots [staging in city].
@@ -71,12 +68,8 @@ never started this way.
 
 In game, `.dngsim status` (GM account) lists them.
 
-**7. Optional: the Guild Bot Missions addon.** Copy the `addon/GuildBotMissions` folder into the `Interface/AddOns`
-folder of your WoW 3.3.5a client, then type `/gbm` in game. It follows the client's language (English, French,
-German, Spanish, Russian, Simplified and Traditional Chinese, Korean; English for any other). It embeds Ace3
-Release-r960, the last release for the 3.3.5 client, under its own licence: see
-`addon/GuildBotMissions/LICENSE-ADDITIONAL-PERMISSION.md`. If the addon's window misbehaves, `/gbm debug` prints
-each window refresh in the chat.
+**6. Optional: the Guild Bot Missions addon.** Copy the `addon/GuildBotMissions` folder into the `Interface/AddOns`
+folder of your WoW 3.3.5a client, then type `/gbm` in game.
 
 ### Updating
 
