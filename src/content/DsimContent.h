@@ -42,6 +42,9 @@ namespace PBDSim
     // True when a clear of `dungeonId` counts for this ladder position: a dungeon of the bot's level
     // during the dungeon tier, a raid of the bot's tier or a later one.
     bool ClearCountsForLadder(Progression const& prog, uint8 botLevel, uint32 dungeonId);
+
+    // The tier after this one. Raids in the `disables` table are skipped, like when content is picked.
+    uint32 NextTier(Progression const& prog);
 }
 
 #endif

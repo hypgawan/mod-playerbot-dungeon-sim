@@ -69,7 +69,7 @@ namespace PBDSim
             // LoadProgression.
             if (botLevel >= p.levelCap)
             {
-                ++p.tier;
+                p.tier = NextTier(p);
                 p.clearsInTier = 0;
             }
             else

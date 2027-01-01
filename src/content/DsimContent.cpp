@@ -393,4 +393,10 @@ namespace PBDSim
             return std::find(stage.mapIds.begin(), stage.mapIds.end(), row->d.mapId) != stage.mapIds.end();
         });
     }
+
+    uint32 NextTier(Progression const& prog)
+    {
+        // max: a tier past the end of the ladder keeps growing.
+        return std::max<uint32>(prog.tier, uint32(StageIndex(prog, Ladder(prog.levelCap)))) + 1;
+    }
 }
