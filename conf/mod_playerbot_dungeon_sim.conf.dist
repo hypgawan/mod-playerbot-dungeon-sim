@@ -318,7 +318,8 @@ PlayerbotDungeonSim.GuildMissions.ItemsPerBot = 2
 #    PlayerbotDungeonSim.GuildMissions.ExpireDays
 #        A finished mission pays its bots when they are online. A bot that never comes back
 #        (deleted character, retired bot) would keep the mission open for ever, so after this
-#        many days the mission is closed without paying the missing bots. 0 = never.
+#        many days the mission is closed without paying the missing bots (never in the first
+#        hour after a server start, so that bots can log in). 0 = never.
 #
 #        Default: 7
 #

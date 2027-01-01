@@ -36,6 +36,7 @@ namespace PBDSim
     {
         std::vector<GuildMission> g_guildMissions;
         bool g_guildMissionsLoaded = false;
+        uint32 g_guildMissionsLoadedAt = 0;   // game time, in seconds
         uint32 g_missionSerial = 1;
 
         void SaveGuildMission(GuildMission const& mission, uint8 state)
@@ -77,6 +78,7 @@ namespace PBDSim
         if (g_guildMissionsLoaded)
             return;
         g_guildMissionsLoaded = true;
+        g_guildMissionsLoadedAt = uint32(GameTime::GetGameTime().count());
         QueryResult rows = CharacterDatabase.Query(
             "SELECT id, owner_guid, guild_id, dungeon_template_id, dungeon_name, started_at, ends_at "
             "FROM playerbot_guild_mission WHERE state = 0");
@@ -139,7 +141,10 @@ namespace PBDSim
             }
             // Bots that never came back online (deleted characters, accounts gone) would keep the
             // mission and their reservation forever. After MissionExpireDays, release them unpaid.
-            if (mission.rewarded.size() < mission.members.size() &&
+            // Not in the first hour after a start: bots need time to log in and collect their reward
+            // when the server was off for longer than that.
+            if (now >= g_guildMissionsLoadedAt + uint32(HOUR) &&
+                mission.rewarded.size() < mission.members.size() &&
                 DsimRobust::MissionExpired(mission.endsAt, now, Cfg().MissionExpireDays))
             {
                 uint32 dropped = 0;
