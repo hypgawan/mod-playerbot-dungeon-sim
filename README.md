@@ -10,7 +10,7 @@ content at any time, so the world fills with bots that are visibly geared and pr
 | What | Where | Note |
 |---|---|---|
 | AzerothCore with Playerbots support | [mod-playerbots/azerothcore-wotlk](https://github.com/mod-playerbots/azerothcore-wotlk), branch `Playerbot` | Plain AzerothCore cannot build mod-playerbots. |
-| mod-playerbots | [mod-playerbots/mod-playerbots](https://github.com/mod-playerbots/mod-playerbots) | A version from October 2026 or later. |
+| mod-playerbots | [mod-playerbots/mod-playerbots](https://github.com/mod-playerbots/mod-playerbots) | A version from 6 October 2026 or later. |
 | mod-dungeon-clear, **this fork** | [hypgawan/mod-dungeon-clear](https://github.com/hypgawan/mod-dungeon-clear) | The original jrad7 version does **not** work: it lacks the API this module needs. |
 | mod-individual-progression | [ZhengPeiRu21/mod-individual-progression](https://github.com/ZhengPeiRu21/mod-individual-progression) | Optional. |
 
