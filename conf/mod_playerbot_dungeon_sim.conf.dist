@@ -3,9 +3,11 @@
 #
 #   mod-playerbot-dungeon-sim (autonomous rebuild)
 #
-#   Assembles real bot parties and hands them to mod-dungeon-clear to actually
-#   run the dungeon. XP and loot come from real kills — there is no simulated
-#   award system. Requires mod-dungeon-clear with:
+#   Forms parties of bots and hands them to mod-dungeon-clear, which plays the
+#   dungeon for real: XP and loot come from the kills. On top of that, a full clear
+#   gives each bot a reward from the bosses' loot tables. Raids and guild missions
+#   are simulated: they are timed, and pay from the same tables.
+#   Requires mod-dungeon-clear with:
 #       DungeonClear.AllowAutonomousBotRuns = 1
 #
 
@@ -50,9 +52,8 @@ PlayerbotDungeonSim.MinBotLevel = 15
 #
 #    PlayerbotDungeonSim.LevelBandWidth
 #        Max level difference between the tank and any groupmate it pulls.
-#        Also used when playerbots re-levels a bot during a run
-#        (Playerbots.LevelBrackets or Playerbots.ResetBotLevel): a member that ends up more than
-#        this many levels under the dungeon's minimum level ends a dungeon run,
+#        Also used if a bot is re-leveled during a run: a member that ends up more
+#        than this many levels under the dungeon's minimum level ends a dungeon run,
 #        or is dropped from a raid sim.
 #        Default: 4
 #
@@ -85,7 +86,8 @@ PlayerbotDungeonSim.MemberLevelsBelowTankFloor = 2
 #        get inside before the enter timeout, and the number of members still online
 #        below which a run is ended. A raid sim needs this many free bots to start.
 #        With the default 5, a dungeon run goes on only with its whole party: it ends
-#        as soon as a member is lost.
+#        once a member has been gone for 10 seconds. Values above 5 only matter for raid
+#        sims; dungeon runs count them as 5.
 #        Default: 5
 #
 PlayerbotDungeonSim.MinGroupSize = 5
@@ -101,7 +103,8 @@ PlayerbotDungeonSim.EntranceSpread = 4.0
 #
 #    PlayerbotDungeonSim.EnterTimeoutSeconds
 #        How long to wait for the whole party to get inside before either
-#        starting with whoever made it (if >= MinGroupSize) or recalling.
+#        starting with whoever made it (if >= MinGroupSize) or recalling. The run is
+#        also recalled when the leader cannot enter.
 #        Default: 60
 #
 PlayerbotDungeonSim.EnterTimeoutSeconds = 60
@@ -126,8 +129,8 @@ PlayerbotDungeonSim.StartupDelaySeconds = 120
 #    PlayerbotDungeonSim.ReturnToCityOnEnd
 #        When a run ends, teleport the bots to their hearthstone location (their
 #        homebind), or to their faction capital if that fails, and disband the
-#        group. With 0, just disband in place (leaving the dungeon map still
-#        strips the dungeon-clear strategy).
+#        group. With 0, only disband the group; if Safety.Recovery.Enable is on, its
+#        next sweep still sends home the bots left in the dungeon.
 #        Default: 1
 #
 PlayerbotDungeonSim.ReturnToCityOnEnd = 1
@@ -136,10 +139,11 @@ PlayerbotDungeonSim.ReturnToCityOnEnd = 1
 #   ---- progression / gearing ----
 #   Guaranteed gearing on a real completion, pulled from the bosses' real loot
 #   tables (creature_loot_template). This is what makes a fresh 60 climb from
-#   greens -> dungeon blues -> tiers even if live looting was imperfect. Requires
-#   the playerbot_dungeon_progression table (sql/).
-#   Progression is gated at each expansion cap (60/70/80), not only at the
-#   server's global max level. Oversized pre-raid content such as 10-player UBRS
+#   greens -> dungeon blues -> tiers even if live looting was imperfect.
+#   With mod-individual-progression, items tied to a progression step only drop once
+#   that step is reached (see ProgressionPolicy), and Onyxia and Naxxramas use its
+#   level-60 loot.
+#   Bots climb the raid tiers once they are level 60. Oversized pre-raid content such as 10-player UBRS
 #   uses the raid simulation timer but still belongs to the level-60 dungeon tier.
 #
 
@@ -184,7 +188,8 @@ PlayerbotDungeonSim.AwardGoldCopper = 50000
 
 #
 #    PlayerbotDungeonSim.ClearsToAdvanceTier
-#        Completed runs in the current content tier before the next unlocks.
+#        Completed runs in the current content tier before the next unlocks. Runs and
+#        missions below the bot's tier or outside its level range do not count.
 #        Default: 8
 #
 PlayerbotDungeonSim.ClearsToAdvanceTier = 8
@@ -230,14 +235,6 @@ PlayerbotDungeonSim.RequireRealAttunement = 0
 #        Default: 1
 #
 PlayerbotDungeonSim.AnnounceLfgChat = 1
-
-#
-#    PlayerbotDungeonSim.AllowPlayerJoin
-#        Let a real player run ".dngsim join [runId]" to ride along on a forming
-#        5-man (they get teleported in with the party).
-#        Default: 1
-#
-PlayerbotDungeonSim.AllowPlayerJoin = 1
 
 #
 #    PlayerbotDungeonSim.LegendaryMinTier
@@ -399,7 +396,8 @@ PlayerbotDungeonSim.ProgressionFixedState = 0
 #
 #    PlayerbotDungeonSim.ProgressionOfflineState
 #        Policy 1 only. State used when no human has been online since the server
-#        started (nothing remembered yet). 0 keeps bots in classic 5-mans.
+#        started (nothing remembered yet). With 0, bots may run the 5-mans, Molten Core
+#        and Onyxia.
 #
 #        Default: 0
 #

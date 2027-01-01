@@ -38,7 +38,7 @@ namespace PBDSim
 
     // Dispatches a mission for `owner`'s guild. With no `names` the server picks the party; otherwise
     // `names` are the five bots the player picked (1 tank, 1 healer, 3 DPS, each idle and within the
-    // dungeon's level range). On failure `error` says why, for the player (text + code for the addon).
+    // dungeon's minimum level). On failure `error` says why, for the player (text + code for the addon).
     bool StartGuildMission(Player* owner, uint32 dungeonId, std::vector<std::string> const& names,
         GuildMission& created, DsimMissionParty::Error& error);
 }

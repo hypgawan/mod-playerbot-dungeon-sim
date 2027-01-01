@@ -10,7 +10,7 @@ content at any time, so the world fills with bots that are visibly geared and pr
 | What | Where | Note |
 |---|---|---|
 | AzerothCore with Playerbots support | [mod-playerbots/azerothcore-wotlk](https://github.com/mod-playerbots/azerothcore-wotlk), branch `Playerbot` | Plain AzerothCore cannot build mod-playerbots. |
-| mod-playerbots | [mod-playerbots/mod-playerbots](https://github.com/mod-playerbots/mod-playerbots) | |
+| mod-playerbots | [mod-playerbots/mod-playerbots](https://github.com/mod-playerbots/mod-playerbots) | A version from October 2026 or later. |
 | mod-dungeon-clear, **this fork** | [hypgawan/mod-dungeon-clear](https://github.com/hypgawan/mod-dungeon-clear) | The original jrad7 version does **not** work: it lacks the API this module needs. |
 | mod-individual-progression | [ZhengPeiRu21/mod-individual-progression](https://github.com/ZhengPeiRu21/mod-individual-progression) | Optional. |
 
@@ -93,25 +93,28 @@ Then rebuild (step 2). New settings appear in the `.conf.dist` files: copy the o
 |---|---|
 | Build error: `DungeonClearControl.h: No such file`, or `unresolved external symbol DungeonClearControl::...` | The jrad7 version of mod-dungeon-clear is installed. Replace it with [this fork](https://github.com/hypgawan/mod-dungeon-clear) (step 1). |
 | Runs form (`staging in city`) but never reach `clear started` | `DungeonClear.AllowAutonomousBotRuns` is not `1`, or `mod_dungeon_clear.conf` was not created (steps 3 and 4). After three failed starts the log shows a warning naming the cause, and new runs pause for a while. |
-| A party wipes again and again in a dungeon above most of its members' level, or runs end with `Aborted: playerbots re-...` | `Playerbots.LevelBrackets.Enabled = 1` or `Playerbots.ResetBotLevel.Enabled = 1` in `playerbots.conf` re-levels bots during runs. Set them to `0`. |
+| Runs often end with `Aborted: playerbots re-...` | Something still re-levels bots during runs. Set `Playerbots.LevelBrackets.Enabled` and `Playerbots.ResetBotLevel.Enabled` to `0` in `playerbots.conf`. |
 | No `[DungeonSim]` line at all, or `.dngsim` is an unknown command | The module was not built in: run CMake again and rebuild (step 2). Also check that `PlayerbotDungeonSim.Enable = 1`. |
 
 ## Features
 
-- **Dungeon ladder from level 1 to 60.** Bots run 5-mans that match their level, routed by faction (for example
+- **Dungeons from level 15 to 60** (`MinBotLevel`). Bots run 5-mans that match their level, routed by faction (for example
   Ragefire Chasm for the Horde, the Stockade for the Alliance). Maps disabled in the `disables` table are skipped.
-- **Simulated raids at level cap** (60, 70, 80): MC, Onyxia, BWL, ZG/AQ20, AQ40, Naxxramas, credited offscreen while
-  the bots keep playing in the world. Upper Blackrock Spire is simulated too.
-- **Gear from real loot.** A fully cleared run gives each bot its best usable upgrades from the bosses' real loot
-  tables, plus gold. Legendaries are possible but very rare, and only for geared bots deep into raids.
+- **Simulated raids at level 60**: MC, Onyxia, BWL, ZG/AQ20, AQ40, Naxxramas, credited offscreen while the bots keep
+  playing in the world. Upper Blackrock Spire is simulated too. A bot moves to the next raid after
+  `ClearsToAdvanceTier` clears of its current one. Bots of level 61 and above do not lead runs yet.
+- **Gear from real loot.** A fully cleared run gives each bot its best upgrades from the bosses' real loot tables,
+  among the items it can wear, plus gold. Legendaries are possible but very rare, and only for geared bots deep into raids.
+- **Follows mod-individual-progression** (optional). Bots only run the raids that the players' progression has
+  unlocked, and items tied to a progression step only drop once it is reached. Onyxia and Naxxramas use that module's
+  level-60 loot; without it their loot is level 80, so level-60 bots only get gold and progress there.
 - **Personal loot for support bots.** In a real player's group, bots get their own roll on every kill, without
   touching the player's loot.
 - **Guild Bot Missions.** From the addon, send five of your guild's bots on a timed mission; they come back with loot.
   Let the server pick the party, or pick the five bots yourself (1 tank, 1 healer, 3 DPS at or above the dungeon's
   minimum level: a higher bot can run it too)
   and save the party as a roster to send it again, to any dungeon, in one click.
-- **A living world.** Forming groups advertise in the LFG channel (optionally Trade and General), and a real player
-  can join a forming run with `.dngsim join`.
+- **A living world.** Forming groups advertise in the LFG channel (optionally Trade and General).
 
 Everything is tunable in `conf/mod_playerbot_dungeon_sim.conf.dist`.
 
@@ -125,8 +128,8 @@ Everything is tunable in `conf/mod_playerbot_dungeon_sim.conf.dist`.
 | `.dngsim stop <runId>` | GM | Recall a run |
 | `.dngsim cleanup [dry]` | GM | Send home bots left in dungeons after a crash (`dry`: only report) |
 | `.dngsim cleanup strays [dry]` | GM | Send home bots standing alone in a dungeon (no run, no human in the group) |
-| `.dngsim join [runId]` | Player | Join a forming 5-man |
 | `.dngsim mission roster` | Player | List the eligible bots of your guild |
+| `.dngsim mission dungeons` | Player | List the dungeons open to missions, with the `templateId` that `mission send` needs |
 | `.dngsim mission send <templateId> [names]` | Player | Send a five-bot party on a mission; optionally pick the five bots by name |
 | `.dngsim mission status` | Player | Show your guild's active missions |
 | `.dngsim mission detail <missionId>` | Player | Detail of one mission, for addons |
@@ -143,9 +146,12 @@ Next boss: Baroness Anastari | Bosses: 3/9 | Skipped: 1 | Stall: none
 Bots:
   Thorgar      L60  Warrior      tank   alive 100%  @ Stratholme
   Sylvana      L60  Priest       healer alive 82%  @ Stratholme
-Timeline (last 3 of 3):
-  [14m 32s] Created, staging in a city (5 bots)
-  [14m 40s] Clear started (5 inside)
+Timeline (last 6 of 6):
+  [0s] Created, staging in a city (5 bots)
+  [40s] Staging done, heading to the dungeon
+  [45s] Clear started (5 inside)
+  [6m 10s] Boss killed (1/9)
+  [10m 25s] Boss killed (2/9)
   [14m 52s] Boss killed (3/9)
 ```
 
@@ -158,14 +164,15 @@ Timeline (last 3 of 3):
 
 ## Safety
 
-The module never leaves bots stuck in a dungeon, and never moves a real player.
+The module never leaves bots stuck in a dungeon, never moves a real player and never disbands a group with a real
+player in it.
 
 - **Shutdown**: shortly before a scheduled shutdown or restart, every run is recalled and the bots go home.
 - **Crash**: bots sent into dungeons are recorded in the database. After a crash, a sweep sends any of them still
   inside a dungeon to their hearthstone location (offline bots when they log in). Right after a start, bots left
   alone in dungeons by an earlier session are sent home too.
-- **Broken runs** end on their own and the bots go home: the leader gone for 10 seconds, too few members online, or
-  no progress for `Safety.StallMinutes`. Before that, an all-bot party with no progress for
+- **Broken runs** end on their own and the bots go home: the leader or another member gone for 10 seconds, the
+  leader unable to enter the dungeon, or no progress for `Safety.StallMinutes`. Before that, an all-bot party with no progress for
   `Safety.StallRecoverMinutes` is taken out of combat and sent back to the dungeon entrance, where the clear goes on
   (at most `Safety.MaxStallRecoveries` times per run).
 - **Bots kept inside**: while a run is clearing, its bots cannot be teleported out of the dungeon. Playerbots moves bots
@@ -177,15 +184,14 @@ The module never leaves bots stuck in a dungeon, and never moves a real player.
   has Thick Hide rank 3 (level 22). A tank druid that levels up during a run is kept on the bear template.
 - **Wipes**: when every bot of an all-bot run is dead for 30 seconds, or mod-dungeon-clear stops the clear because
   nobody alive can resurrect the dead, the party is revived at the dungeon entrance and the clear goes on, up to
-  `Safety.MaxWipes` times (3 by default); the next wipe ends the run. A run with a real player is left to
-  mod-dungeon-clear and the player.
-- **Bots re-leveled by playerbots**: `Playerbots.LevelBrackets.Enabled` and `Playerbots.ResetBotLevel.Enabled` (both off
-  by default) make playerbots rebuild random bots at another level, with new gear and a random spec, even in the middle
-  of an all-bot dungeon run. Such a run is ended at once (`Aborted: playerbots re-...`) instead of wiping until the
-  wipe limit when a member ends up more than `LevelBandWidth` levels under the dungeon's minimum level, or when the
-  party is left without a tank or a healer. A raid sim drops the members under its level. A run with a real player
-  only gets a timeline note. A rebuild to the same level, or exactly one level up, cannot be told from a normal
-  level up and is not caught. Keep both options off for steady runs: the module warns at startup when one is on.
+  `Safety.MaxWipes` times (3 by default); the next wipe ends the run.
+- **Bots keep their level during a run**: `Playerbots.LevelBrackets.Enabled` and `Playerbots.ResetBotLevel.Enabled`
+  (both off by default) make playerbots rebuild random bots at another level, with new gear and a random spec, even in
+  the middle of a dungeon. While a bot is in a run, the module adds its name to playerbots' own `ExcludeNames` lists (in
+  memory only, your config file is not changed), so these two options leave it alone until the run ends.
+- **If a bot is re-leveled anyway** (for example by a GM command), the run ends at once (`Aborted: playerbots re-...`)
+  when a member is more than `LevelBandWidth` levels under the dungeon's minimum level, or when the party no longer has
+  a tank or a healer. A raid sim only drops the members under its level.
 - **Party make-up**: a dungeon party is always one tank, one healer (picked by talents: any healing spec) and three DPS; without them no run starts (a raid
   sim may fill DPS slots with extra tanks or healers).
 - **Party level**: a dungeon's minimum level only lets a party in; players run it a few levels under its maximum. A
@@ -201,7 +207,7 @@ The module never leaves bots stuck in a dungeon, and never moves a real player.
   `Safety.StaleTargetYards` (20) away or does it again. mod-dungeon-clear counts that target as a fight, so its own
   recovery would never move the bot.
 - **Dead bots at the end** are revived before they are sent home.
-- **Bad settings**: out-of-range values are corrected at load, with a warning in the log.
+- **Bad settings**: out-of-range values are corrected at load, in most cases with a warning in the log.
 
 The settings are under *Shutdown and crash safety* in the config file.
 
@@ -249,6 +255,9 @@ with `<totalSeconds>|<dungeonId>`.
 
 `.dngsim mission roster` lists the guild's bots between `GBM|ROSTER_BEGIN` and `GBM|ROSTER_END|<count>`, one
 `GBM|ROSTER|<name>|<level>|<role tank/healer/dps>|<ready/busy>|<classId>` per bot.
+
+`.dngsim mission dungeons` lists the dungeons between `GBM|DUNGEON_BEGIN` and `GBM|DUNGEON_END|<count>`, one
+`GBM|DUNGEON|<templateId>|<name>|<minLevel>|<maxLevel>` per dungeon.
 
 `.dngsim mission send <templateId> <tank> <healer> <dps> <dps> <dps>` sends the five named bots (any order). Each must
 be an idle bot of your guild at or above the dungeon's minimum level (higher is fine), and together they must be 1 tank, 1 healer and 3 DPS
