@@ -158,7 +158,7 @@ function UI.CreateWindow()
     frame:SetToplevel(true)
     frame:SetMovable(true)
     frame:SetClampedToScreen(true)
-    frame:SetClampRectInsets(0, 0, 0, -24)   -- keep the tabs below the window on screen too
+    frame:SetClampRectInsets(0, 0, 12, -24)   -- keep the title banner above and the tabs below on screen too
     frame:EnableMouse(true)
     frame:RegisterForDrag("LeftButton")
     frame:SetScript("OnDragStart", frame.StartMoving)
