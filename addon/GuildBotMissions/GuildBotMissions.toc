@@ -2,7 +2,7 @@
 ## Title: Guild Bot Missions
 ## Notes: Dispatch prefixed guild bots on simulated dungeon gearing missions.
 ## Author: mod-playerbot-dungeon-sim
-## Version: 1.1.0
+## Version: 2.0.1
 ## SavedVariables: GuildBotMissionsDB
 
 GuildBotMissions.lua
