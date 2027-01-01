@@ -2,7 +2,29 @@
 ## Title: Guild Bot Missions
 ## Notes: Send your guild bots on simulated dungeon missions: pick the party or let the server choose, save rosters.
 ## Author: mod-playerbot-dungeon-sim
-## Version: 2.1.0
+## Version: 3.0.0
 ## SavedVariables: GuildBotMissionsDB
 
-GuildBotMissions.lua
+embeds.xml
+
+Locales\enUS.lua
+Locales\frFR.lua
+Locales\deDE.lua
+Locales\esES.lua
+Locales\ruRU.lua
+Locales\zhCN.lua
+Locales\zhTW.lua
+Locales\koKR.lua
+
+Core.lua
+Data.lua
+Party.lua
+Rosters.lua
+Protocol.lua
+
+UI\Widgets.lua
+UI\Dungeons.lua
+UI\PartyPanel.lua
+UI\Compose.lua
+UI\Missions.lua
+UI\Main.lua

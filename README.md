@@ -72,7 +72,11 @@ never started this way.
 In game, `.dngsim status` (GM account) lists them.
 
 **7. Optional: the Guild Bot Missions addon.** Copy the `addon/GuildBotMissions` folder into the `Interface/AddOns`
-folder of your WoW 3.3.5a client, then type `/gbm` in game.
+folder of your WoW 3.3.5a client, then type `/gbm` in game. It follows the client's language (English, French,
+German, Spanish, Russian, Simplified and Traditional Chinese, Korean; English for any other). It embeds Ace3
+Release-r960, the last release for the 3.3.5 client, under its own licence: see
+`addon/GuildBotMissions/LICENSE-ADDITIONAL-PERMISSION.md`. If the addon's window misbehaves, `/gbm debug` prints
+each window refresh in the chat.
 
 ### Updating
 
@@ -104,7 +108,7 @@ Then rebuild (step 2). New settings appear in the `.conf.dist` files: copy the o
   touching the player's loot.
 - **Guild Bot Missions.** From the addon, send five of your guild's bots on a timed mission; they come back with loot.
   Let the server pick the party, or pick the five bots yourself (1 tank, 1 healer, 3 DPS in the dungeon's level range)
-  and save the party as a roster to send it again in one click.
+  and save the party as a roster to send it again, to any dungeon, in one click.
 - **A living world.** Forming groups advertise in the LFG channel (optionally Trade and General), and a real player
   can join a forming run with `.dngsim join`.
 
@@ -248,6 +252,25 @@ with `<totalSeconds>|<dungeonId>`.
 `.dngsim mission send <templateId> <tank> <healer> <dps> <dps> <dps>` sends the five named bots (any order). Each must
 be an idle bot of your guild within the dungeon's level range, and together they must be 1 tank, 1 healer and 3 DPS
 by the role the roster shows. Without names the server picks the party. Success: `GBM|DISPATCHED|<missionId>|<dungeon>|<endsAt>|<members>`.
+
+Errors are `GBM|ERROR|<English text>|<code>|<arg>...`; an addon shows the text as is, or translates the code:
+
+| Code | Args | Meaning |
+|---|---|---|
+| `disabled` | | Guild missions are disabled on the server |
+| `no_guild` | | The caller is not in a guild |
+| `unknown_dungeon` | | Unknown template id, or the dungeon is disabled or locked by progression |
+| `need_tank_healer` | | Server pick: no idle tank or healer in range |
+| `need_five` | | Server pick: fewer than five idle bots in range |
+| `wrong_size` | | Player pick: not exactly five names |
+| `duplicate` | | Player pick: the same bot twice |
+| `wrong_roles` | `tanks`, `healers`, `dps` | Player pick: not 1 tank, 1 healer, 3 DPS (counts of what was picked) |
+| `bad_name` | `name` | Player pick: not a valid character name |
+| `not_guild_bot` | `name` | Player pick: not an online bot of the caller's guild |
+| `busy` | `name` | Player pick: the bot is in a run, a group or a mission |
+| `level` | `name`, `level`, `min`, `max` | Player pick: the bot is outside the dungeon's level range |
+| `usage_detail` | | `.dngsim mission detail` without a valid id |
+| `unknown_mission` | | No such mission in the caller's guild |
 
 New fields are only ever appended to a line, so an older addon keeps working with a newer server.
 
