@@ -59,7 +59,7 @@ local function RefreshInfo(eval)
     end
     if eval.filled == 0 then
         if eval.mode == "auto" then return SetInfo(L.autoReady, UI.GREEN) end
-        return SetInfo(L.missing:format(d[3], d[4]), UI.ORANGE)
+        return SetInfo(L.missing:format(d[3]), UI.ORANGE)
     end
     if eval.problem then
         local p = eval.problem

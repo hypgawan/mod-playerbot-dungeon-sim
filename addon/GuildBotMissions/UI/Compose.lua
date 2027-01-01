@@ -1,5 +1,5 @@
 -- Right column, "Compose" tab: saved rosters (general, for any dungeon), the save bar, then the
--- guild bots inside the selected dungeon's level range. Click a bot to pick it or free its slot.
+-- guild bots at or above the selected dungeon's minimum level. Click a bot to pick it or free its slot.
 
 local GBM = LibStub("AceAddon-3.0"):GetAddon("GuildBotMissions")
 local L = LibStub("AceLocale-3.0"):GetLocale("GuildBotMissions")
@@ -158,8 +158,8 @@ end
 
 local function RefreshBots(d)
     local state = GBM.state
-    botsTitle:SetText(L.botsHeader:format(d[3], d[4]))
-    local list = state.roster and GBM.Party.BotsInRange(state.roster, d) or {}
+    botsTitle:SetText(L.botsHeader:format(d[3], d[3], d[4]))
+    local list = state.roster and GBM.Party.EligibleBots(state.roster, d) or {}
     for i, bot in ipairs(list) do
         local row = botRows[i] or BotRow(i)
         row.bot = bot
@@ -167,6 +167,8 @@ local function RefreshBots(d)
         row.class:SetClass(bot.classId)
         row.name:SetText(bot.name)
         row.level:SetText(LEVEL .. " " .. bot.level)
+        -- above the dungeon's range: allowed, shown in orange
+        UI.SetColor(row.level, GBM.Party.InBand(bot, d) and UI.WHITE or UI.ORANGE)
         local picked = GBM.Party.SlotOf(state.slots, bot.name) ~= nil
         row:SetSelected(picked)
         if picked then

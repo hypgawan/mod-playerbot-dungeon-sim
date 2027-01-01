@@ -174,25 +174,34 @@ namespace PBDSim
 
     namespace
     {
-        bool InLevelRange(Player* bot, DungeonTemplate const& dungeon)
+        // Missions are simulated: a bot above the dungeon's range can still run it, only the minimum is a rule.
+        bool MeetsMinLevel(Player* bot, DungeonTemplate const& dungeon)
         {
-            return bot->GetLevel() >= dungeon.minLevel && bot->GetLevel() <= dungeon.maxLevel;
+            return bot->GetLevel() >= dungeon.minLevel;
         }
 
-        // The server's own pick: the first idle tank and healer in range, then any three others.
+        bool InLevelBand(Player* bot, DungeonTemplate const& dungeon)
+        {
+            return MeetsMinLevel(bot, dungeon) && bot->GetLevel() <= dungeon.maxLevel;
+        }
+
+        // The server's own pick: the first idle tank and healer, then any three others, among the bots at
+        // or above the minimum level. Bots in the dungeon's range come first; higher ones only fill in.
         bool PickParty(Player* owner, DungeonTemplate const& dungeon, std::vector<DsimMissionParty::Member>& party,
             DsimMissionParty::Error& error)
         {
             std::vector<Cand> eligible;
+            std::vector<Cand> aboveBand;
             std::shared_lock<std::shared_mutex> lock(*HashMapHolder<Player>::GetLock());
             for (auto const& pair : ObjectAccessor::GetPlayers())
             {
                 Player* bot = pair.second;
-                if (!IsGuildBoardBot(owner, bot) || !IsMissionBotIdle(bot) || !InLevelRange(bot, dungeon))
+                if (!IsGuildBoardBot(owner, bot) || !IsMissionBotIdle(bot) || !MeetsMinLevel(bot, dungeon))
                     continue;
-                eligible.push_back(MakeCand(bot));
+                (InLevelBand(bot, dungeon) ? eligible : aboveBand).push_back(MakeCand(bot));
             }
             lock.unlock();
+            eligible.insert(eligible.end(), aboveBand.begin(), aboveBand.end());
 
             Cand* tank = nullptr;
             Cand* healer = nullptr;
@@ -219,13 +228,14 @@ namespace PBDSim
             }
             if (party.size() < DefaultGroupSize)
             {
-                error = DsimMissionParty::MakeError("Need five idle eligible guild bots in the dungeon's level range.", "need_five");
+                error = DsimMissionParty::MakeError("Need five idle eligible guild bots at or above the dungeon's minimum level.", "need_five");
                 return false;
             }
             return true;
         }
 
-        // The player's pick: every named bot must be an idle board bot in range, and the five together
+        // The player's pick: every named bot must be an idle board bot at or above the dungeon's minimum
+        // level (higher is fine), and the five together
         // must make 1 tank, 1 healer and 3 DPS by the role the roster shows (RoleOf).
         bool CheckPickedParty(Player* owner, DungeonTemplate const& dungeon, std::vector<std::string> const& names,
             std::vector<DsimMissionParty::Member>& party, DsimMissionParty::Error& error)
@@ -257,13 +267,14 @@ namespace PBDSim
                     error = DsimMissionParty::MakeError(Acore::StringFormat("{} is busy.", name), "busy", { name });
                     return false;
                 }
-                if (!InLevelRange(bot, dungeon))
+                if (!MeetsMinLevel(bot, dungeon))
                 {
                     std::string const level = std::to_string(uint32(bot->GetLevel()));
                     std::string const minLevel = std::to_string(uint32(dungeon.minLevel));
                     std::string const maxLevel = std::to_string(uint32(dungeon.maxLevel));
+                    // args unchanged (name, level, min, max): older addons format them as before
                     error = DsimMissionParty::MakeError(
-                        Acore::StringFormat("{} is level {}, outside {}-{}.", name, level, minLevel, maxLevel),
+                        Acore::StringFormat("{} is level {}, below the minimum {}.", name, level, minLevel),
                         "level", { name, level, minLevel, maxLevel });
                     return false;
                 }

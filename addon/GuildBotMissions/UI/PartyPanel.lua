@@ -67,10 +67,11 @@ function UI.RefreshPartyPanel(eval)
                 UI.SetColor(row.note, UI.RED)
             else
                 row.note:SetText(bot and (LEVEL .. " " .. bot.level) or "")
-                UI.SetColor(row.note, UI.WHITE)
+                -- above the dungeon's range: allowed, shown in orange
+                UI.SetColor(row.note, (bot and d and not GBM.Party.InBand(bot, d)) and UI.ORANGE or UI.WHITE)
             end
         end
     end
-    local outOfRange = eval.counts and eval.counts.outOfRange or 0
-    note:SetText(outOfRange > 0 and L.outOfRange:format(outOfRange) or L.group)
+    local belowMin = eval.counts and eval.counts.belowMin or 0
+    note:SetText(belowMin > 0 and L.belowMin:format(belowMin) or L.group)
 end
