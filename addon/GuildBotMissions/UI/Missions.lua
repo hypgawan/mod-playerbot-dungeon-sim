@@ -13,55 +13,57 @@ local function MakeCard(i)
     local c = CreateFrame("Frame", nil, content)
     c:SetSize(488, 80)
     c:SetPoint("TOPLEFT", 0, -(i - 1) * CARD_H)
-    UI.Skin(c, UI.BG_ROW, UI.EDGE)
+    c:SetBackdrop(UI.INSET_BACKDROP)
+    c:SetBackdropColor(0, 0, 0, 0.4)
+    UI.SetBorder(c, UI.BORDER)
 
-    local thumbFrame = CreateFrame("Frame", nil, c)
-    thumbFrame:SetSize(68, 68)
-    thumbFrame:SetPoint("TOPLEFT", 6, -6)
-    UI.Skin(thumbFrame, { 0, 0, 0, 1 }, UI.EDGE)
-    c.thumb = thumbFrame:CreateTexture(nil, "ARTWORK")
-    c.thumb:SetPoint("TOPLEFT", 2, -2)
-    c.thumb:SetPoint("BOTTOMRIGHT", -2, 2)
+    c.thumb = c:CreateTexture(nil, "ARTWORK")
+    c.thumb:SetSize(64, 64)
+    c.thumb:SetPoint("LEFT", 8, 0)
 
-    c.name = UI.Text(c, 15, UI.GOLD)
-    c.name:SetPoint("TOPLEFT", 86, -8)
-    for k, r in ipairs({ { "role_tank", "1" }, { "role_healer", "1" }, { "role_dps", "3" } }) do
-        local icon = UI.Icon(c, r[1], 16)
-        icon:SetPoint("TOPLEFT", 86 + (k - 1) * 48, -30)
-        local n = UI.Text(c, 13, { 1, 1, 1 })
-        n:SetPoint("LEFT", icon, "RIGHT", 4, 0)
+    c.name = UI.Text(c, "GameFontNormalLarge")
+    c.name:SetPoint("TOPLEFT", 84, -10)
+    c.name:SetWidth(280)
+    for k, r in ipairs({ { "tank", "1" }, { "healer", "1" }, { "dps", "3" } }) do
+        local icon = UI.RoleIcon(c, 18, r[1])
+        icon:SetPoint("TOPLEFT", 84 + (k - 1) * 44, -30)
+        local n = UI.Text(c, "GameFontHighlight")
+        n:SetPoint("LEFT", icon, "RIGHT", 3, 0)
         n:SetText(r[2])
     end
 
-    c.bar = CreateFrame("StatusBar", nil, c)
-    c.bar:SetSize(270, 12)
-    c.bar:SetPoint("TOPLEFT", 86, -54)
+    -- Bar in a thin tooltip-edged frame, as the stock status bars.
+    local barFrame = CreateFrame("Frame", nil, c)
+    barFrame:SetSize(282, 20)
+    barFrame:SetPoint("TOPLEFT", 78, -52)
+    barFrame:SetBackdrop({ bgFile = "Interface\\ChatFrame\\ChatFrameBackground",
+        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", tile = true, tileSize = 16, edgeSize = 12,
+        insets = { left = 3, right = 3, top = 3, bottom = 3 } })
+    barFrame:SetBackdropColor(0, 0, 0, 0.6)
+    UI.SetBorder(barFrame, UI.BORDER)
+    c.bar = CreateFrame("StatusBar", nil, barFrame)
+    c.bar:SetPoint("TOPLEFT", 4, -4)
+    c.bar:SetPoint("BOTTOMRIGHT", -4, 4)
     c.bar:SetStatusBarTexture(UI.BAR)
     c.bar:SetMinMaxValues(0, 100)
-    local barBg = c.bar:CreateTexture(nil, "BACKGROUND")
-    barBg:SetAllPoints(c.bar)
-    barBg:SetTexture(0, 0, 0, 0.6)
-    c.pct = UI.Text(c, 13, { 1, 1, 1 })
-    c.pct:SetPoint("LEFT", c.bar, "RIGHT", 10, 0)
+    c.pct = UI.Text(c.bar, "GameFontHighlightSmall", "CENTER")
+    c.pct:SetPoint("CENTER", 0, 0)
 
-    c.badge = CreateFrame("Frame", nil, c)
-    c.badge:SetSize(100, 26)
-    c.badge:SetPoint("TOPRIGHT", -8, -8)
-    UI.Skin(c.badge, { 0.08, 0.14, 0.08, 1 }, { 0.3, 0.75, 0.3, 1 })
-    c.badgeText = UI.Text(c.badge, 12, UI.GREEN, "CENTER")
-    c.badgeText:SetPoint("CENTER", 0, 0)
-    c.eta = UI.Text(c, 12, { 0.75, 0.75, 0.75 }, "CENTER")
-    c.eta:SetPoint("TOP", c.badge, "BOTTOM", 0, -6)
-    c.eta:SetWidth(100)
+    c.state = UI.Text(c, "GameFontNormal", "CENTER")
+    c.state:SetPoint("TOPRIGHT", -10, -16)
+    c.state:SetWidth(110)
+    c.eta = UI.Text(c, "GameFontHighlightSmall", "CENTER")
+    c.eta:SetPoint("TOP", c.state, "BOTTOM", 0, -8)
+    c.eta:SetWidth(110)
     cards[i] = c
     return c
 end
 
 function UI.BuildMissions(frame)
-    local panel = UI.Panel(frame, UI.RIGHT_X, -108, UI.RIGHT_W, 446)
-    local _, c = UI.Scroll("GuildBotMissionsMissionScroll", panel, 6, -6, 492, 434)
+    local panel = UI.Inset(frame, UI.RIGHT_X, -96, UI.RIGHT_W, 458)
+    local _, c = UI.Scroll("GuildBotMissionsMissionScroll", panel, 8, -8, 488, 442)
     content = c
-    emptyText = UI.Text(panel, 13, UI.GREY, "CENTER")
+    emptyText = UI.Text(panel, "GameFontDisable", "CENTER")
     emptyText:SetPoint("CENTER", 0, 0)
     emptyText:SetText(L.none)
     return panel
@@ -71,7 +73,7 @@ local function Remaining(m)
     return math.max(0, m.remaining - (GetTime() - m.at))
 end
 
--- Progress, badge and time left of each card (cheap: runs every second while missions run).
+-- Progress, state and time left of each card (cheap: runs every second while missions run).
 function UI.TickMissions()
     for i, m in ipairs(GBM.state.missions) do
         local c = cards[i]
@@ -83,16 +85,14 @@ function UI.TickMissions()
             c.bar:SetValue(pct)
             c.pct:SetText(pct .. "%")
             if rem <= 0 then
-                c.badgeText:SetText(L.done)
-                UI.SetColor(c.badgeText, UI.GOLD)
-                c.badge:SetBackdropBorderColor(UI.EDGE_GOLD[1], UI.EDGE_GOLD[2], UI.EDGE_GOLD[3], 1)
-                c.bar:SetStatusBarColor(0.95, 0.74, 0.2)
+                c.state:SetText(L.done)
+                UI.SetColor(c.state, UI.GOLD)
+                c.bar:SetStatusBarColor(1, 0.82, 0)
                 c.eta:SetText("")
             else
-                c.badgeText:SetText(L.running)
-                UI.SetColor(c.badgeText, UI.GREEN)
-                c.badge:SetBackdropBorderColor(0.3, 0.75, 0.3, 1)
-                if pct >= 50 then c.bar:SetStatusBarColor(0.25, 0.8, 0.25) else c.bar:SetStatusBarColor(0.2, 0.5, 0.95) end
+                c.state:SetText(L.running)
+                UI.SetColor(c.state, UI.GREEN)
+                c.bar:SetStatusBarColor(0, 0.8, 0)
                 c.eta:SetText(rem < 60 and L.etaShort or L.eta:format(math.ceil(rem / 60)))
             end
         end
@@ -106,9 +106,8 @@ function UI.RefreshMissions()
         local c = cards[i] or MakeCard(i)
         local d = GBM.FindDungeon(m.dungeonId) or GBM.FindDungeonByName(m.name)
         c.name:SetText(d and GBM.DungeonText(d) or m.name)
-        c.thumb:SetTexture(UI.TEX .. "d" .. ((d and d[1]) or 0))
-        local edge = (m.dungeonId == GBM.state.selectedId) and UI.EDGE_GOLD or UI.EDGE
-        c:SetBackdropBorderColor(edge[1], edge[2], edge[3], 1)
+        UI.SetDungeonTexture(c.thumb, d)
+        UI.SetBorder(c, (d and d[1] == GBM.state.selectedId) and UI.GOLD or UI.BORDER)
         c:Show()
     end
     for i = #missions + 1, #cards do cards[i]:Hide() end

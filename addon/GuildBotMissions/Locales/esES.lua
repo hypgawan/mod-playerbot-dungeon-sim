@@ -4,7 +4,6 @@ local L = AceLocale:NewLocale("GuildBotMissions", "esES") or AceLocale:NewLocale
 if not L then return end
 
 L.title = "Guild Bot Missions"
-L.mission = "Misión"
 L.available = "Mazmorras disponibles"
 L.party = "Grupo"
 L.autoFill = "Auto"

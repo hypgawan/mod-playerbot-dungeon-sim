@@ -9,38 +9,38 @@ local slotRows = {}
 local note
 
 function UI.BuildPartyPanel(frame)
-    local panel = UI.Panel(frame, UI.LEFT_X, -320, UI.LEFT_W, 176)
-    local title = UI.Text(panel, 14, UI.GOLD)
-    title:SetPoint("TOPLEFT", 12, -8)
+    local panel = UI.Inset(frame, UI.LEFT_X, -320, UI.LEFT_W, 176)
+    local title = UI.Text(panel, "GameFontNormal")
+    title:SetPoint("TOPLEFT", 12, -10)
     title:SetText(L.party)
 
-    local clear = UI.Button(panel, 64, 20, L.clear)
-    clear:SetPoint("TOPRIGHT", -8, -5)
+    local clear = UI.Button(panel, 70, 20, L.clear)
+    clear:SetPoint("TOPRIGHT", -8, -6)
     clear:SetScript("OnClick", function() GBM:ClearParty() end)
-    local auto = UI.Button(panel, 64, 20, L.autoFill)
-    auto:SetPoint("RIGHT", clear, "LEFT", -6, 0)
+    local auto = UI.Button(panel, 70, 20, L.autoFill)
+    auto:SetPoint("RIGHT", clear, "LEFT", -2, 0)
     auto:SetScript("OnClick", function() GBM:AutoFill() end)
 
     for i, role in ipairs(GBM.SLOT_ROLES) do
-        local row = CreateFrame("Button", nil, panel)
-        row:SetSize(UI.LEFT_W - 24, 22)
-        row:SetPoint("TOPLEFT", 12, -30 - (i - 1) * 24)
-        UI.Skin(row, UI.BG_ROW, UI.EDGE)
-        UI.Icon(row, "role_" .. role, 16):SetPoint("LEFT", 4, 0)
-        row.name = UI.Text(row, 12, UI.GREY)
-        row.name:SetPoint("LEFT", 26, 0)
-        row.name:SetWidth(150)
-        row.note = UI.Text(row, 11, UI.GREY, "RIGHT")
+        local row = UI.Row(panel, UI.LEFT_W - 20, 22)
+        row:SetPoint("TOPLEFT", 10, -32 - (i - 1) * 23)
+        UI.RoleIcon(row, 18, role):SetPoint("LEFT", 2, 0)
+        row.class = UI.ClassIcon(row, 16)
+        row.class:SetPoint("LEFT", 24, 0)
+        row.name = UI.Text(row, "GameFontHighlight")
+        row.name:SetPoint("LEFT", 44, 0)
+        row.name:SetWidth(140)
+        row.note = UI.Text(row, "GameFontHighlightSmall", "RIGHT")
         row.note:SetPoint("RIGHT", -6, 0)
         row.note:SetWidth(120)
-        UI.Highlight(row)
         row:SetScript("OnClick", function() GBM:ClearSlot(i) end)
         slotRows[i] = row
     end
 
-    note = UI.Text(panel, 11, { 0.65, 0.65, 0.65 }, "CENTER")
-    note:SetPoint("BOTTOM", 0, 6)
+    note = UI.Text(panel, "GameFontHighlightSmall", "CENTER")
+    note:SetPoint("BOTTOM", 0, 10)
     note:SetWidth(UI.LEFT_W - 20)
+    UI.SetColor(note, UI.GREY)
 end
 
 function UI.RefreshPartyPanel(eval)
@@ -51,12 +51,13 @@ function UI.RefreshPartyPanel(eval)
         if not name then
             row.name:SetText(L.emptySlot)
             UI.SetColor(row.name, UI.GREY)
+            row.class:Hide()
             row.note:SetText("")
-            row:SetBackdropBorderColor(UI.EDGE[1], UI.EDGE[2], UI.EDGE[3], 1)
         else
             local bot = state.rosterIndex[name]
             row.name:SetText(name)
             row.name:SetTextColor(GBM.ClassColor(bot and bot.classId))
+            row.class:SetClass(bot and bot.classId)
             local code, value
             if state.roster and d then
                 code, value = GBM.Party.SlotProblem(GBM.SLOT_ROLES[i], name, state.rosterIndex, d)
@@ -64,11 +65,9 @@ function UI.RefreshPartyPanel(eval)
             if code then
                 row.note:SetText(UI.ProblemText(code, value))
                 UI.SetColor(row.note, UI.RED)
-                row:SetBackdropBorderColor(UI.EDGE_BAD[1], UI.EDGE_BAD[2], UI.EDGE_BAD[3], 1)
             else
-                row.note:SetText(bot and tostring(bot.level) or "")
-                UI.SetColor(row.note, UI.GREY)
-                row:SetBackdropBorderColor(UI.EDGE[1], UI.EDGE[2], UI.EDGE[3], 1)
+                row.note:SetText(bot and (LEVEL .. " " .. bot.level) or "")
+                UI.SetColor(row.note, UI.WHITE)
             end
         end
     end

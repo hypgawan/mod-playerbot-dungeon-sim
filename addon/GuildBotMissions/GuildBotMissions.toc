@@ -2,7 +2,7 @@
 ## Title: Guild Bot Missions
 ## Notes: Send your guild bots on simulated dungeon missions: pick the party or let the server choose, save rosters.
 ## Author: mod-playerbot-dungeon-sim
-## Version: 3.0.1
+## Version: 2.2.0
 ## SavedVariables: GuildBotMissionsDB
 
 embeds.xml

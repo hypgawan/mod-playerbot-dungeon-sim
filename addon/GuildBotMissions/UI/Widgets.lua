@@ -1,71 +1,65 @@
--- Shared look and small widget builders. Rule for every view: build frames and backdrops ONCE,
--- then a refresh only changes texts, colors and visibility (SetBackdrop rebuilds textures).
+-- Shared look and small widget builders, all made of stock 3.3.5 client art (dialog border,
+-- tooltip-border insets, red panel buttons, quest-log highlights, LFG role icons, class icons).
+-- Rule for every view: build frames and backdrops ONCE, then a refresh only changes texts,
+-- colors, textures and visibility (SetBackdrop rebuilds textures).
 
 local GBM = LibStub("AceAddon-3.0"):GetAddon("GuildBotMissions")
 
 local UI = {}
 GBM.UI = UI
 
-UI.TEX   = "Interface\\AddOns\\GuildBotMissions\\textures\\"
-UI.WHITE = "Interface\\Buttons\\WHITE8X8"
-UI.BAR   = "Interface\\TargetingFrame\\UI-StatusBar"
-UI.FONT  = STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF"
+UI.TEX = "Interface\\AddOns\\GuildBotMissions\\textures\\"
+UI.BAR = "Interface\\TargetingFrame\\UI-StatusBar"
 
-UI.GOLD      = { 1, 0.82, 0 }
-UI.GREEN     = { 0.45, 1, 0.45 }
-UI.ORANGE    = { 1, 0.7, 0.3 }
-UI.RED       = { 1, 0.45, 0.35 }
-UI.GREY      = { 0.6, 0.6, 0.6 }
-UI.BG_WINDOW = { 0.055, 0.047, 0.04, 0.98 }
-UI.BG_PANEL  = { 0.085, 0.075, 0.065, 0.95 }
-UI.BG_ROW    = { 0.10, 0.09, 0.08, 1 }
-UI.BG_ACTIVE = { 0.36, 0.27, 0.05, 0.95 }
-UI.BG_HOVER  = { 0.22, 0.17, 0.06, 1 }
-UI.EDGE      = { 0.42, 0.33, 0.14, 1 }
-UI.EDGE_GOLD = { 0.95, 0.74, 0.20, 1 }
-UI.EDGE_BAD  = { 0.8, 0.25, 0.2, 1 }
-UI.CLEAR     = { 0, 0, 0, 0 }
+UI.GOLD   = { 1, 0.82, 0 }
+UI.WHITE  = { 1, 1, 1 }
+UI.GREEN  = { 0.1, 1, 0.1 }
+UI.ORANGE = { 1, 0.5, 0.25 }
+UI.RED    = { 1, 0.1, 0.1 }
+UI.GREY   = { 0.5, 0.5, 0.5 }
+UI.BORDER = { 0.6, 0.6, 0.6 }   -- inset border (tooltip edge), as in the interface options
 
--- Layout of the 900x640 window: left column (dungeons, party, info, launch), right column (tabs).
-UI.LEFT_X, UI.LEFT_W = 16, 320
-UI.RIGHT_X, UI.RIGHT_W = 348, 536
+-- Layout of the 900x640 window (dialog border ~12 px): left column (dungeons, party, info,
+-- launch), right column (the active tab). Tabs hang below the window.
+UI.LEFT_X, UI.LEFT_W = 20, 316
+UI.RIGHT_X, UI.RIGHT_W = 348, 532
+
+UI.DIALOG_BACKDROP = {
+    bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
+    edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
+    tile = true, tileSize = 32, edgeSize = 32,
+    insets = { left = 11, right = 12, top = 12, bottom = 11 },
+}
+UI.INSET_BACKDROP = {
+    bgFile = "Interface\\ChatFrame\\ChatFrameBackground",
+    edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+    tile = true, tileSize = 16, edgeSize = 16,
+    insets = { left = 4, right = 4, top = 4, bottom = 4 },
+}
 
 function UI.SetColor(region, c)
     region:SetTextColor(c[1], c[2], c[3])
 end
 
-function UI.SetBackdropColors(f, bg, edge)
-    f:SetBackdropColor(bg[1], bg[2], bg[3], bg[4] or 1)
-    f:SetBackdropBorderColor(edge[1], edge[2], edge[3], edge[4] or 1)
+function UI.SetBorder(f, c)
+    f:SetBackdropBorderColor(c[1], c[2], c[3], 1)
 end
 
--- One-pixel border and a flat background. Call once per frame.
-function UI.Skin(f, bg, edge)
-    f:SetBackdrop({ bgFile = UI.WHITE, edgeFile = UI.WHITE, edgeSize = 1,
-        insets = { left = 1, right = 1, top = 1, bottom = 1 } })
-    UI.SetBackdropColors(f, bg, edge)
-end
-
-function UI.Text(parent, size, color, justify)
-    local fs = parent:CreateFontString(nil, "OVERLAY")
-    fs:SetFont(UI.FONT, size, "")
-    UI.SetColor(fs, color)
+-- A font string using a stock font object (GameFontNormal = gold, GameFontHighlight = white...).
+function UI.Text(parent, font, justify)
+    local fs = parent:CreateFontString(nil, "OVERLAY", font or "GameFontNormal")
     fs:SetJustifyH(justify or "LEFT")
     return fs
 end
 
-function UI.Icon(parent, file, size)
-    local t = parent:CreateTexture(nil, "ARTWORK")
-    t:SetTexture(UI.TEX .. file)
-    t:SetSize(size, size)
-    return t
-end
-
-function UI.Panel(parent, x, y, w, h)
+-- A dark, grey-edged box (call once per frame).
+function UI.Inset(parent, x, y, w, h, alpha)
     local p = CreateFrame("Frame", nil, parent)
     p:SetPoint("TOPLEFT", x, y)
     p:SetSize(w, h)
-    UI.Skin(p, UI.BG_PANEL, UI.EDGE)
+    p:SetBackdrop(UI.INSET_BACKDROP)
+    p:SetBackdropColor(0, 0, 0, alpha or 0.5)
+    UI.SetBorder(p, UI.BORDER)
     return p
 end
 
@@ -80,32 +74,75 @@ function UI.Scroll(name, parent, x, y, w, h)
     return sf, content
 end
 
-function UI.Highlight(button)
-    local hl = button:CreateTexture(nil, "HIGHLIGHT")
-    hl:SetAllPoints(button)
-    hl:SetTexture(1, 1, 1, 0.07)
-    return hl
+-- A clickable list row: quest-log hover highlight, plus a selection bar shown by row:SetSelected.
+function UI.Row(parent, w, h)
+    local row = CreateFrame("Button", nil, parent)
+    row:SetSize(w, h)
+    row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+    row.selected = row:CreateTexture(nil, "BACKGROUND")
+    row.selected:SetAllPoints(row)
+    row.selected:SetTexture("Interface\\QuestFrame\\UI-QuestLogTitleHighlight")
+    row.selected:SetBlendMode("ADD")
+    row.selected:SetVertexColor(1, 0.82, 0, 0.6)
+    row.selected:Hide()
+    function row:SetSelected(on)
+        if on then self.selected:Show() else self.selected:Hide() end
+    end
+    return row
 end
 
--- A flat gold-edged button. SetActive(true) keeps it lit (tabs).
-function UI.Button(parent, w, h, label, size)
-    local b = CreateFrame("Button", nil, parent)
+-- The red panel button of the stock UI.
+function UI.Button(parent, w, h, label)
+    local b = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
     b:SetSize(w, h)
-    UI.Skin(b, UI.BG_ROW, UI.EDGE_GOLD)
-    b.text = UI.Text(b, size or 11, UI.GOLD, "CENTER")
-    b.text:SetPoint("CENTER", 0, 0)
-    b.text:SetText(label)
-    function b:Restyle()
-        local bg = self.active and UI.BG_ACTIVE or UI.BG_ROW
-        self:SetBackdropColor(bg[1], bg[2], bg[3], bg[4])
-    end
-    function b:SetActive(on)
-        self.active = on and true or false
-        self:Restyle()
-    end
-    b:SetScript("OnEnter", function(self) self:SetBackdropColor(UI.BG_HOVER[1], UI.BG_HOVER[2], UI.BG_HOVER[3], 1) end)
-    b:SetScript("OnLeave", function(self) self:Restyle() end)
+    b:SetText(label)
     return b
+end
+
+-- Role icons of the dungeon finder (Interface\LFGFrame\UI-LFG-ICON-ROLES, 67 px cells on 256).
+local ROLE_KEYS = { tank = "TANK", healer = "HEALER", dps = "DAMAGER" }
+local ROLE_GRID = { TANK = { 1, 2 }, HEALER = { 2, 1 }, DAMAGER = { 2, 2 } }
+
+local function RoleCoords(role)
+    local key = ROLE_KEYS[role] or "DAMAGER"
+    if GetTexCoordsForRole then return GetTexCoordsForRole(key) end
+    local x, y, cell = ROLE_GRID[key][1], ROLE_GRID[key][2], 67 / 256
+    return (x - 1) * cell, x * cell, (y - 1) * cell, y * cell
+end
+
+function UI.RoleIcon(parent, size, role)
+    local t = parent:CreateTexture(nil, "ARTWORK")
+    t:SetSize(size, size)
+    t:SetTexture("Interface\\LFGFrame\\UI-LFG-ICON-ROLES")
+    function t:SetRole(r) self:SetTexCoord(RoleCoords(r)) end
+    t:SetRole(role)
+    return t
+end
+
+-- Class icon of the character-creation sheet; hidden for an unknown class.
+function UI.ClassIcon(parent, size)
+    local t = parent:CreateTexture(nil, "ARTWORK")
+    t:SetSize(size, size)
+    t:SetTexture("Interface\\Glues\\CharacterCreate\\UI-CharacterCreate-Classes")
+    function t:SetClass(classId)
+        local token = GBM.ClassToken(classId)
+        local c = token and CLASS_ICON_TCOORDS and CLASS_ICON_TCOORDS[token]
+        if c then
+            self:SetTexCoord(c[1], c[2], c[3], c[4])
+            self:Show()
+        else
+            self:Hide()
+        end
+    end
+    return t
+end
+
+-- Dungeon finder picture of a dungeon; the addon's own picture when the client has none.
+function UI.SetDungeonTexture(t, d)
+    local icon = d and d[5]
+    if not (icon and t:SetTexture("Interface\\LFGFrame\\LFGIcon-" .. icon)) then
+        t:SetTexture(UI.TEX .. "d" .. ((d and d[1]) or 0))
+    end
 end
 
 -- Text for a Party.SlotProblem code.

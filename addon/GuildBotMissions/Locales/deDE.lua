@@ -2,7 +2,6 @@ local L = LibStub("AceLocale-3.0"):NewLocale("GuildBotMissions", "deDE")
 if not L then return end
 
 L.title = "Guild Bot Missions"
-L.mission = "Mission"
 L.available = "Verfügbare Dungeons"
 L.party = "Gruppe"
 L.autoFill = "Auto"

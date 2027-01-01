@@ -7,9 +7,10 @@ local UI = GBM.UI
 
 local REFRESH_SECONDS = 20   -- server refresh (bots and missions) while the window is open
 
-local infoText, launch, launchText, launchIcon, botsText, busyText
-local tabCompose, tabMissions, composePanel, missionsPanel
+local infoText, launch, botsText, busyText
+local tabs, composePanel, missionsPanel
 local activeTab = "compose"
+local TAB_IDS = { compose = 1, missions = 2 }
 
 local function SetInfo(text, c)
     infoText:SetText(text)
@@ -19,17 +20,7 @@ end
 function UI.SetLaunchEnabled(on)
     if not launch then return end
     launch.enabled = on and true or false
-    if on then
-        launch:Enable()
-        UI.SetBackdropColors(launch, { 0.55, 0.06, 0.04, 1 }, UI.EDGE_GOLD)
-        launchText:SetTextColor(1, 0.9, 0.6)
-        launchIcon:SetVertexColor(1, 1, 1)
-    else
-        launch:Disable()
-        UI.SetBackdropColors(launch, { 0.16, 0.12, 0.12, 1 }, { 0.3, 0.3, 0.3, 1 })
-        launchText:SetTextColor(0.5, 0.5, 0.5)
-        launchIcon:SetVertexColor(0.4, 0.4, 0.4)
-    end
+    if on then launch:Enable() else launch:Disable() end
 end
 
 function UI.ShowTab(tab)
@@ -42,8 +33,18 @@ function UI.ShowTab(tab)
         composePanel:Hide()
         missionsPanel:Show()
     end
-    tabCompose:SetActive(tab == "compose")
-    tabMissions:SetActive(tab == "missions")
+    PanelTemplates_SetTab(GBM.frame, TAB_IDS[tab])
+end
+
+-- A tab label changes width with its text: resize it only when the text changed.
+local function SetTabText(tab, text)
+    if tab:GetText() ~= text then
+        tab:SetText(text)
+        PanelTemplates_TabResize(tab, 0)
+        -- the template sizes its hover glow only in OnShow
+        local glow = _G[tab:GetName() .. "HighlightTexture"]
+        if glow then glow:SetWidth(tab:GetTextWidth() + 31) end
+    end
 end
 
 -- The info box: the sticky message if any, else what the party needs before it can go.
@@ -65,7 +66,7 @@ local function RefreshInfo(eval)
         return SetInfo(L.invalid:format(GBM.state.slots[p.slot], UI.ProblemText(p.code, p.value)), UI.RED)
     end
     if eval.mode ~= "manual" then
-        return SetInfo(L.partial:format(eval.filled), { 1, 0.82, 0.4 })
+        return SetInfo(L.partial:format(eval.filled), UI.GOLD)
     end
     SetInfo(L.manualReady:format(d[2]), UI.GREEN)
 end
@@ -79,26 +80,19 @@ function UI.RefreshAll(eval)
     local roster = GBM.state.roster
     botsText:SetText(L.guildBots:format(roster and #roster or 0))
     busyText:SetText(L.onMission:format(eval.counts and eval.counts.busy or 0))
-    tabMissions.text:SetText(L.missionsTab:format(#GBM.state.missions))
+    SetTabText(tabs[2], L.missionsTab:format(#GBM.state.missions))
     UI.SetLaunchEnabled(eval.mode ~= nil and not GBM.state.awaiting)
 end
 
+-- Right column, above the tab content: guild counts and the refresh button.
 local function BuildRightHeader(frame)
-    local header = UI.Panel(frame, UI.RIGHT_X, -64, UI.RIGHT_W, 40)
-    UI.Icon(header, "icon_bots", 24):SetPoint("LEFT", 12, 0)
-    tabCompose = UI.Button(header, 120, 26, L.compose, 12)
-    tabCompose:SetPoint("LEFT", 46, 0)
-    tabCompose:SetScript("OnClick", function() UI.ShowTab("compose") end)
-    tabMissions = UI.Button(header, 130, 26, L.missionsTab:format(0), 12)
-    tabMissions:SetPoint("LEFT", tabCompose, "RIGHT", 8, 0)
-    tabMissions:SetScript("OnClick", function() UI.ShowTab("missions") end)
+    botsText = UI.Text(frame, "GameFontNormal")
+    botsText:SetPoint("TOPLEFT", UI.RIGHT_X + 4, -70)
+    busyText = UI.Text(frame, "GameFontHighlight")
+    busyText:SetPoint("LEFT", botsText, "RIGHT", 24, 0)
 
-    local refresh = UI.Button(header, 120, 28, "", 12)
-    refresh:SetPoint("RIGHT", -8, 0)
-    refresh.text:ClearAllPoints()
-    refresh.text:SetPoint("LEFT", 32, 0)
-    refresh.text:SetText(L.refresh)
-    UI.Icon(refresh, "icon_refresh", 16):SetPoint("LEFT", 10, 0)
+    local refresh = UI.Button(frame, 110, 22, L.refresh)
+    refresh:SetPoint("TOPRIGHT", frame, "TOPLEFT", UI.RIGHT_X + UI.RIGHT_W, -64)
     refresh:SetScript("OnClick", function()
         GBM:ClearSticky()
         GBM:Refresh("refresh button")
@@ -107,46 +101,53 @@ local function BuildRightHeader(frame)
 end
 
 local function BuildInfoBox(frame)
-    local box = UI.Panel(frame, UI.LEFT_X, -504, UI.LEFT_W, 50)
-    UI.Icon(box, "icon_warn", 28):SetPoint("LEFT", 10, 0)
-    infoText = UI.Text(box, 11, { 0.9, 0.9, 0.9 })
-    infoText:SetPoint("LEFT", 48, 0)
-    infoText:SetWidth(UI.LEFT_W - 60)
+    local box = UI.Inset(frame, UI.LEFT_X, -504, UI.LEFT_W, 52)
+    local icon = box:CreateTexture(nil, "ARTWORK")
+    icon:SetTexture("Interface\\DialogFrame\\UI-Dialog-Icon-AlertNew")
+    icon:SetSize(28, 28)
+    icon:SetPoint("LEFT", 10, 0)
+    infoText = UI.Text(box, "GameFontHighlightSmall")
+    infoText:SetPoint("LEFT", 46, 0)
+    infoText:SetWidth(UI.LEFT_W - 56)
 end
 
 local function BuildBottomBar(frame)
-    launch = CreateFrame("Button", "GuildBotMissionsLaunchButton", frame)
-    launch:SetSize(UI.LEFT_W, 56)
-    launch:SetPoint("TOPLEFT", UI.LEFT_X, -564)
-    UI.Skin(launch, { 0.16, 0.12, 0.12, 1 }, { 0.3, 0.3, 0.3, 1 })
-    launchIcon = UI.Icon(launch, "role_dps", 32)
-    launchIcon:SetPoint("LEFT", 26, 0)
-    launchText = UI.Text(launch, 19, { 1, 0.9, 0.6 }, "CENTER")
-    launchText:SetPoint("CENTER", 14, 0)
-    launchText:SetText(L.launch)
+    launch = CreateFrame("Button", "GuildBotMissionsLaunchButton", frame, "UIPanelButtonTemplate")
+    launch:SetSize(220, 34)
+    launch:SetPoint("TOP", frame, "TOPLEFT", UI.LEFT_X + UI.LEFT_W / 2, -574)
+    launch:SetText(L.launch)
+    launch:SetNormalFontObject(GameFontNormalLarge)
+    launch:SetHighlightFontObject(GameFontHighlightLarge)
+    launch:SetDisabledFontObject(GameFontDisableLarge)
     launch:SetScript("OnClick", function() GBM:Launch() end)
-    launch:SetScript("OnEnter", function(self) if self.enabled then self:SetBackdropColor(0.75, 0.10, 0.06, 1) end end)
-    launch:SetScript("OnLeave", function(self) if self.enabled then self:SetBackdropColor(0.55, 0.06, 0.04, 1) end end)
 
-    local stats = UI.Panel(frame, UI.RIGHT_X, -564, UI.RIGHT_W, 56)
-    UI.Icon(stats, "icon_bots", 26):SetPoint("LEFT", 14, 8)
-    botsText = UI.Text(stats, 14, UI.GOLD)
-    botsText:SetPoint("TOPLEFT", 48, -9)
-    local dot = stats:CreateTexture(nil, "ARTWORK")
-    dot:SetSize(10, 10)
-    dot:SetPoint("TOPLEFT", 52, -33)
-    dot:SetTexture(0.3, 0.85, 0.3, 1)
-    busyText = UI.Text(stats, 13, { 0.85, 0.85, 0.85 })
-    busyText:SetPoint("LEFT", dot, "RIGHT", 8, 0)
-    local divider = stats:CreateTexture(nil, "ARTWORK")
-    divider:SetSize(1, 38)
-    divider:SetPoint("LEFT", 220, 0)
-    divider:SetTexture(UI.EDGE[1], UI.EDGE[2], UI.EDGE[3], 0.8)
-    UI.Icon(stats, "icon_info", 22):SetPoint("LEFT", 236, 0)
-    local tip = UI.Text(stats, 11, { 0.75, 0.72, 0.65 })
-    tip:SetPoint("LEFT", 266, 0)
-    tip:SetWidth(UI.RIGHT_W - 280)
-    tip:SetText(L.info)
+    local tip = UI.Inset(frame, UI.RIGHT_X, -564, UI.RIGHT_W, 52, 0.3)
+    local text = UI.Text(tip, "GameFontHighlightSmall")
+    text:SetPoint("LEFT", 14, 0)
+    text:SetWidth(UI.RIGHT_W - 28)
+    UI.SetColor(text, { 0.8, 0.8, 0.8 })
+    text:SetText(L.info)
+end
+
+-- Stock bottom tabs (CharacterFrameTabButtonTemplate); PanelTemplates finds them by name.
+local function BuildTabs(frame)
+    tabs = {}
+    for i, key in ipairs({ "compose", "missions" }) do
+        local tab = CreateFrame("Button", "GuildBotMissionsFrameTab" .. i, frame, "CharacterFrameTabButtonTemplate")
+        tab:SetID(i)
+        if i == 1 then
+            tab:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", 14, 8)
+        else
+            tab:SetPoint("LEFT", tabs[i - 1], "RIGHT", -16, 0)
+        end
+        tab:SetScript("OnClick", function() PlaySound("igCharacterInfoTab"); UI.ShowTab(key) end)
+        tab:SetScript("OnEnter", nil)   -- no tooltip text: drop any template tooltip handler
+        tab:SetScript("OnLeave", nil)
+        tabs[i] = tab
+    end
+    SetTabText(tabs[1], L.compose)
+    SetTabText(tabs[2], L.missionsTab:format(0))
+    PanelTemplates_SetNumTabs(frame, #tabs)
 end
 
 function UI.CreateWindow()
@@ -154,18 +155,25 @@ function UI.CreateWindow()
     frame:SetSize(900, 640)
     frame:SetPoint("CENTER")
     frame:SetFrameStrata("DIALOG")
+    frame:SetToplevel(true)
     frame:SetMovable(true)
+    frame:SetClampedToScreen(true)
+    frame:SetClampRectInsets(0, 0, 0, -24)   -- keep the tabs below the window on screen too
     frame:EnableMouse(true)
     frame:RegisterForDrag("LeftButton")
     frame:SetScript("OnDragStart", frame.StartMoving)
     frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
     frame:Hide()
-    UI.Skin(frame, UI.BG_WINDOW, UI.EDGE_GOLD)
+    frame:SetBackdrop(UI.DIALOG_BACKDROP)
     tinsert(UISpecialFrames, "GuildBotMissionsFrame")   -- Escape closes it
+    GBM.frame = frame
 
-    UI.Icon(frame, "emblem", 56):SetPoint("TOPLEFT", 10, -6)
-    local title = UI.Text(frame, 22, UI.GOLD)
-    title:SetPoint("TOPLEFT", 78, -18)
+    local header = frame:CreateTexture(nil, "ARTWORK")
+    header:SetTexture("Interface\\DialogFrame\\UI-DialogBox-Header")
+    header:SetSize(360, 64)
+    header:SetPoint("TOP", 0, 12)
+    local title = UI.Text(frame, "GameFontNormal", "CENTER")
+    title:SetPoint("TOP", header, "TOP", 0, -14)
     title:SetText(L.title)
     CreateFrame("Button", "GuildBotMissionsCloseButton", frame, "UIPanelCloseButton"):SetPoint("TOPRIGHT", -4, -4)
 
@@ -176,8 +184,10 @@ function UI.CreateWindow()
     composePanel = UI.BuildCompose(frame)
     missionsPanel = UI.BuildMissions(frame)
     BuildBottomBar(frame)
+    BuildTabs(frame)
 
     frame:SetScript("OnShow", function()
+        PlaySound("igCharacterInfoOpen")
         GBM:ClearSticky()
         UI.ShowTab(activeTab)
         GBM:Refresh("open")
@@ -186,10 +196,10 @@ function UI.CreateWindow()
         GBM.refreshTimer = GBM:ScheduleRepeatingTimer(GBM.Protocol.RequestRefresh, REFRESH_SECONDS)
     end)
     frame:SetScript("OnHide", function()
+        PlaySound("igCharacterInfoClose")
         if GBM.tickTimer then GBM:CancelTimer(GBM.tickTimer, true) end
         if GBM.refreshTimer then GBM:CancelTimer(GBM.refreshTimer, true) end
         GBM.tickTimer, GBM.refreshTimer = nil, nil
     end)
-    GBM.frame = frame
     UI.ShowTab(activeTab)
 end

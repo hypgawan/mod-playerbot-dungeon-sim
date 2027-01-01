@@ -5,7 +5,8 @@ local GBM = LibStub("AceAddon-3.0"):GetAddon("GuildBotMissions")
 local L = LibStub("AceLocale-3.0"):GetLocale("GuildBotMissions")
 local UI = GBM.UI
 
-local ROSTER_ROW_H, BOT_ROW_H = 26, 24
+local ROSTER_ROW_H, BOT_ROW_H = 26, 22
+local LIST_W = 484       -- list width; the scroll bars sit right of it
 local ROSTER_ROWS = 4   -- roster rows visible at once
 
 local panel, rosterTitle, rosterScroll, rosterEmpty, nameBox, botsTitle, botContent, botsEmpty
@@ -25,26 +26,26 @@ end
 local function RosterRow(i)
     local row = CreateFrame("Frame", nil, panel)
     row:SetFrameLevel(rosterScroll:GetFrameLevel() + 2)   -- before its buttons: they stack on top
-    row:SetSize(490, 24)
-    row:SetPoint("TOPLEFT", 6, -28 - (i - 1) * ROSTER_ROW_H)
-    UI.Skin(row, UI.BG_ROW, UI.EDGE)
+    row:SetSize(LIST_W, 24)
+    row:SetPoint("TOPLEFT", 8, -30 - (i - 1) * ROSTER_ROW_H)
     -- The rows cover the scroll frame: hand the mouse wheel to it.
     row:EnableMouseWheel(true)
     row:SetScript("OnMouseWheel", function(_, delta) ScrollFrameTemplate_OnMouseWheel(rosterScroll, delta) end)
-    row.name = UI.Text(row, 12, { 1, 1, 1 })
-    row.name:SetPoint("LEFT", 8, 0)
+    row.name = UI.Text(row, "GameFontHighlight")
+    row.name:SetPoint("LEFT", 6, 0)
     row.name:SetWidth(200)
-    row.ready = UI.Text(row, 11, UI.GREY)
-    row.ready:SetPoint("LEFT", 214, 0)
+    row.ready = UI.Text(row, "GameFontHighlightSmall")
+    row.ready:SetPoint("LEFT", 210, 0)
     row.ready:SetWidth(100)
-    local delete = UI.Button(row, 20, 18, "x")
-    delete:SetPoint("RIGHT", -4, 0)
-    delete:SetScript("OnClick", function() GBM:DeleteRoster(row.entry) end)
-    local send = UI.Button(row, 70, 18, L.sendRoster)
-    send:SetPoint("RIGHT", delete, "LEFT", -4, 0)
+    local delete = CreateFrame("Button", nil, row, "UIPanelCloseButton")
+    delete:SetSize(24, 24)
+    delete:SetPoint("RIGHT", 2, 0)
+    delete:SetScript("OnClick", function() GBM:DeleteRoster(row.entry) end)   -- replaces "close parent"
+    local send = UI.Button(row, 74, 20, L.sendRoster)
+    send:SetPoint("RIGHT", delete, "LEFT", 0, 0)
     send:SetScript("OnClick", function() GBM:SendRoster(row.entry) end)
-    local load = UI.Button(row, 64, 18, L.load)
-    load:SetPoint("RIGHT", send, "LEFT", -4, 0)
+    local load = UI.Button(row, 74, 20, L.load)
+    load:SetPoint("RIGHT", send, "LEFT", -2, 0)
     load:SetScript("OnClick", function()
         GBM:LoadRoster(row.entry)
         nameBox:SetText(row.entry.name or "")   -- saving again under this name replaces it
@@ -54,50 +55,48 @@ local function RosterRow(i)
 end
 
 local function BotRow(i)
-    local row = CreateFrame("Button", nil, botContent)
-    row:SetSize(490, 22)
+    local row = UI.Row(botContent, LIST_W, BOT_ROW_H - 1)
     row:SetPoint("TOPLEFT", 0, -(i - 1) * BOT_ROW_H)
-    UI.Skin(row, UI.BG_ROW, UI.EDGE)
-    row.icon = row:CreateTexture(nil, "ARTWORK")
-    row.icon:SetSize(16, 16)
-    row.icon:SetPoint("LEFT", 6, 0)
-    row.name = UI.Text(row, 12, { 1, 1, 1 })
-    row.name:SetPoint("LEFT", 30, 0)
-    row.name:SetWidth(180)
-    row.level = UI.Text(row, 12, { 0.85, 0.85, 0.85 })
-    row.level:SetPoint("LEFT", 220, 0)
-    row.level:SetWidth(50)
-    row.status = UI.Text(row, 11, UI.GREY, "RIGHT")
+    row.role = UI.RoleIcon(row, 18, "dps")
+    row.role:SetPoint("LEFT", 4, 0)
+    row.class = UI.ClassIcon(row, 16)
+    row.class:SetPoint("LEFT", 26, 0)
+    row.name = UI.Text(row, "GameFontHighlight")
+    row.name:SetPoint("LEFT", 48, 0)
+    row.name:SetWidth(170)
+    row.level = UI.Text(row, "GameFontHighlightSmall")
+    row.level:SetPoint("LEFT", 224, 0)
+    row.level:SetWidth(80)
+    row.status = UI.Text(row, "GameFontHighlightSmall", "RIGHT")
     row.status:SetPoint("RIGHT", -8, 0)
     row.status:SetWidth(140)
-    UI.Highlight(row)
     row:SetScript("OnClick", function(self) if self.bot then GBM:TogglePick(self.bot) end end)
     botRows[i] = row
     return row
 end
 
 function UI.BuildCompose(frame)
-    panel = UI.Panel(frame, UI.RIGHT_X, -108, UI.RIGHT_W, 446)
+    panel = UI.Inset(frame, UI.RIGHT_X, -96, UI.RIGHT_W, 458)
 
-    rosterTitle = UI.Text(panel, 13, UI.GOLD)
-    rosterTitle:SetPoint("TOPLEFT", 12, -8)
+    rosterTitle = UI.Text(panel, "GameFontNormal")
+    rosterTitle:SetPoint("TOPLEFT", 12, -10)
     rosterTitle:SetText(L.rosters)
     rosterScroll = CreateFrame("ScrollFrame", "GuildBotMissionsRosterScroll", panel, "FauxScrollFrameTemplate")
-    rosterScroll:SetPoint("TOPLEFT", 6, -28)
-    rosterScroll:SetSize(496, ROSTER_ROWS * ROSTER_ROW_H)
+    rosterScroll:SetPoint("TOPLEFT", 8, -30)
+    rosterScroll:SetSize(LIST_W, ROSTER_ROWS * ROSTER_ROW_H)
     rosterScroll:SetScript("OnVerticalScroll", function(self, offset)
         FauxScrollFrame_OnVerticalScroll(self, offset, ROSTER_ROW_H, function() RefreshRosters(GBM:SelectedDungeon()) end)
     end)
     for i = 1, ROSTER_ROWS do RosterRow(i):Hide() end
-    rosterEmpty = UI.Text(panel, 12, UI.GREY, "CENTER")
-    rosterEmpty:SetPoint("TOP", 0, -70)
+    rosterEmpty = UI.Text(panel, "GameFontDisable", "CENTER")
+    rosterEmpty:SetPoint("TOP", 0, -74)
 
     nameBox = CreateFrame("EditBox", "GuildBotMissionsRosterName", panel, "InputBoxTemplate")
-    nameBox:SetSize(300, 22)
-    nameBox:SetPoint("TOPLEFT", 20, -142)
+    nameBox:SetSize(300, 20)
+    nameBox:SetPoint("TOPLEFT", 20, -148)
     nameBox:SetAutoFocus(false)
     nameBox:SetMaxLetters(40)
-    local hint = UI.Text(nameBox, 11, { 0.5, 0.5, 0.5 })
+    local hint = UI.Text(nameBox, "GameFontDisable")
     hint:SetPoint("LEFT", 2, 0)
     hint:SetText(L.rosterName)
     nameBox:SetScript("OnTextChanged", function(self)
@@ -106,15 +105,21 @@ function UI.BuildCompose(frame)
     nameBox:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
     nameBox:SetScript("OnEnterPressed", SaveFromBox)
     local save = UI.Button(panel, 120, 22, L.save)
-    save:SetPoint("TOPLEFT", 334, -142)
+    save:SetPoint("LEFT", nameBox, "RIGHT", 10, 0)
     save:SetScript("OnClick", SaveFromBox)
 
-    botsTitle = UI.Text(panel, 13, UI.GOLD)
-    botsTitle:SetPoint("TOPLEFT", 12, -176)
-    local _, bots = UI.Scroll("GuildBotMissionsBotScroll", panel, 6, -196, 496, 244)
+    local divider = panel:CreateTexture(nil, "ARTWORK")
+    divider:SetTexture(1, 1, 1, 0.15)
+    divider:SetHeight(1)
+    divider:SetPoint("TOPLEFT", 8, -178)
+    divider:SetPoint("TOPRIGHT", -8, -178)
+
+    botsTitle = UI.Text(panel, "GameFontNormal")
+    botsTitle:SetPoint("TOPLEFT", 12, -188)
+    local _, bots = UI.Scroll("GuildBotMissionsBotScroll", panel, 8, -206, LIST_W, 244)
     botContent = bots
-    botsEmpty = UI.Text(panel, 12, UI.GREY, "CENTER")
-    botsEmpty:SetPoint("TOP", 0, -300)
+    botsEmpty = UI.Text(panel, "GameFontDisable", "CENTER")
+    botsEmpty:SetPoint("TOP", 0, -310)
     return panel
 end
 
@@ -158,26 +163,28 @@ local function RefreshBots(d)
     for i, bot in ipairs(list) do
         local row = botRows[i] or BotRow(i)
         row.bot = bot
-        row.icon:SetTexture(UI.TEX .. "role_" .. (GBM.ROLE_ORDER[bot.role] and bot.role or "dps"))
+        row.role:SetRole(bot.role)
+        row.class:SetClass(bot.classId)
         row.name:SetText(bot.name)
-        row.level:SetText(tostring(bot.level))
+        row.level:SetText(LEVEL .. " " .. bot.level)
         local picked = GBM.Party.SlotOf(state.slots, bot.name) ~= nil
+        row:SetSelected(picked)
         if picked then
             row.status:SetText(L.stPicked)
             UI.SetColor(row.status, UI.GOLD)
-            row:SetBackdropBorderColor(UI.EDGE_GOLD[1], UI.EDGE_GOLD[2], UI.EDGE_GOLD[3], 1)
         else
             row.status:SetText(bot.ready and L.stReady or L.stBusy)
             UI.SetColor(row.status, bot.ready and UI.GREEN or UI.GREY)
-            row:SetBackdropBorderColor(UI.EDGE[1], UI.EDGE[2], UI.EDGE[3], 1)
         end
         local r, g, b = GBM.ClassColor(bot.classId)
         if bot.ready or picked then
             row.name:SetTextColor(r, g, b)
-            row.icon:SetVertexColor(1, 1, 1)
+            row.role:SetDesaturated(false)
+            row.class:SetDesaturated(false)
         else
             row.name:SetTextColor(r * 0.5, g * 0.5, b * 0.5)
-            row.icon:SetVertexColor(0.4, 0.4, 0.4)
+            row.role:SetDesaturated(true)
+            row.class:SetDesaturated(true)
         end
         row:Show()
     end
