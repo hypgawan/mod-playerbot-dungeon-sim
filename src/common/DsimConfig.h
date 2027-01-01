@@ -30,7 +30,7 @@ namespace PBDSim
         // ---- progression / gearing ----
         bool   AwardEnabled = true;            // guaranteed gearing on completion
         bool   AwardPrefixedBotsOnly = true;   // bonus pool never gears non-prefixed accounts
-        uint32 AwardItemsPerRun = 1;           // best upgrades granted per bot per run
+        uint32 AwardItemsPerRun = 0;           // best upgrades granted per bot per run
         bool   AwardEquip = true;              // auto-equip awarded upgrades
         uint32 AwardGoldCopper = 50000;        // 5g per completed run
         uint32 ClearsToAdvanceTier = 8;        // completions before the next content tier
@@ -46,11 +46,9 @@ namespace PBDSim
 
         // ---- player-dispatched guild missions ----
         bool   GuildMissionsEnabled = true;
-        uint32 GuildMissionMinSeconds = 480;   // length at the lowest dungeon (DsimMissionDuration)
-        uint32 GuildMissionMaxSeconds = 1200;  // length at the top dungeons (min level 58)
-        uint32 GuildMissionRandomPercent = 20; // +/- random share of the length
-        uint32 GuildMissionItemsPerBot = 2;
-        uint32 MissionExpireDays = 7;          // drop a finished guild mission nobody could collect (0 = never)
+        uint32 GuildMissionItemsPerBot = 0;    // guaranteed upgrades per bot of a cleared mission
+        uint32 GuildMissionResultSeconds = 600; // a finished mission stays on the board this long
+        uint32 MissionExpireDays = 7;          // drop an old timed mission nobody could collect (0 = never)
 
         // ---- raids / sim mode ----
         uint32 SimDurationMinutes = 30;        // offscreen raid "run" length before award

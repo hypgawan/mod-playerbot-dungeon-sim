@@ -24,7 +24,8 @@ namespace PBDSim
     // Pays every eligible member of a run that cleared its instance (or of a finished raid sim).
     void AwardRun(Run const& run);
 
-    // Pays one bot back from a guild mission. False when the bot is not eligible for bonus gear.
+    // Pays one bot back from a timed guild mission (dispatched by an older version of the module).
+    // False when the bot is not eligible for bonus gear.
     bool AwardGuildMissionMember(GuildMission const& mission, Player* bot);
 
     // Kill hook: gives the support bots of a player-led group their own roll on the creature's loot.

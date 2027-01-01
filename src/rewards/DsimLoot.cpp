@@ -440,13 +440,16 @@ namespace PBDSim
 
     // Guaranteed gearing on a real completion, independent of whether live looting
     // worked. Pulls the dungeon's boss drops from the DB, gives each bot its best
-    // few slot upgrades, plus gold, a tiny legendary roll, and a tier credit.
+    // few slot upgrades (AwardItemsPerRun, or GuildMissions.ItemsPerBot for a guild
+    // mission; 0 by default), plus gold, a tiny legendary roll, and a tier credit.
     void AwardRun(Run const& run)
     {
         if (!Cfg().AwardEnabled)
             return;
 
         std::vector<uint32> const pool = DungeonLootPool(run.dungeonId);
+        // A guild mission has its own knob: the player sent these bots, the server did not.
+        uint32 const itemsPerBot = run.missionId ? Cfg().GuildMissionItemsPerBot : Cfg().AwardItemsPerRun;
 
         for (ObjectGuid const& g : run.members)
         {
@@ -460,7 +463,7 @@ namespace PBDSim
             // An item that could not be given (unique, bags full) is not tried again.
             std::unordered_set<uint32> tried;
             uint32 awarded = 0;
-            while (awarded < Cfg().AwardItemsPerRun)
+            while (awarded < itemsPerBot)
             {
                 ItemTemplate const* best = nullptr;
                 for (uint32 id : pool)

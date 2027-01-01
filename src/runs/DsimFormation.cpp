@@ -138,7 +138,10 @@ namespace PBDSim
             }
         }
 
-        bool FormRealRun(std::vector<Cand*> const& chosen, DungeonTemplate const& dungeon)
+        // A real 5-man, led by chosen.front(). `missionId`: the guild mission it carries out (0 for a
+        // random run). A mission goes straight in: no city staging, no LFG shout (its party is full
+        // and was sent by a player).
+        bool FormRealRun(std::vector<Cand*> const& chosen, DungeonTemplate const& dungeon, uint64 missionId = 0)
         {
             Player* leader = chosen.front()->player;
             if (!leader || !leader->IsInWorld() || leader->GetGroup())
@@ -159,6 +162,7 @@ namespace PBDSim
             run.name = dungeon.name;
             run.mapId = dungeon.mapId;
             run.minLevel = dungeon.minLevel;
+            run.missionId = missionId;
             run.leaderGuid = leader->GetGUID();
             run.members.push_back(leader->GetGUID());
 
@@ -190,21 +194,24 @@ namespace PBDSim
             // LFG), so cities look populated. Player-led groups skip staging and go
             // straight in. Falls back to ENTERING if no city stage points loaded.
             bool const botOnly = !RunHasRealPlayer(run);
-            if (Cfg().StageInCity && botOnly && StageGroupInCity(run, leader->GetTeamId()))
+            if (!missionId && Cfg().StageInCity && botOnly && StageGroupInCity(run, leader->GetTeamId()))
                 run.state = RUN_STAGING;
             else
                 run.state = RUN_ENTERING;
 
             Note(run, std::string(run.state == RUN_STAGING ? "Created, staging in a city (" : "Created, entering the dungeon (")
-                + std::to_string(run.members.size()) + " bots)");
+                + std::to_string(run.members.size()) + " bots)"
+                + (missionId ? ", guild mission #" + std::to_string(missionId) : std::string()));
             AddRun(run);
 
             ReserveRunBots(run);
             JournalAdd(run);
-            AnnounceLfg(leader, run.name, run.guildId != 0, uint32(run.members.size()), DefaultGroupSize);
-            LOG_INFO("module", "[DungeonSim] Real run #{} {} (map {}) - {} bots{}{}.",
+            if (!missionId)
+                AnnounceLfg(leader, run.name, run.guildId != 0, uint32(run.members.size()), DefaultGroupSize);
+            LOG_INFO("module", "[DungeonSim] Real run #{} {} (map {}) - {} bots{}{}{}.",
                 run.id, run.name, run.mapId, uint32(run.members.size()),
-                run.guildId ? " [guild]" : "", run.state == RUN_STAGING ? " [staging in city]" : "");
+                run.guildId ? " [guild]" : "", run.state == RUN_STAGING ? " [staging in city]" : "",
+                missionId ? " [mission #" + std::to_string(missionId) + "]" : std::string());
             return true;
         }
 
@@ -298,5 +305,21 @@ namespace PBDSim
             return FormRealRun(chosen, content);
         }
         return false;
+    }
+
+    uint64 FormMissionRun(std::vector<Player*> const& party, DungeonTemplate const& dungeon, uint64 missionId)
+    {
+        if (party.empty() || !missionId || sWorld->IsShuttingDown())
+            return 0;
+        std::vector<Cand> cands;
+        cands.reserve(party.size());
+        for (Player* p : party)
+            cands.push_back(MakeCand(p));
+        std::vector<Cand*> chosen;
+        for (Cand& c : cands)
+            chosen.push_back(&c);
+        if (!FormRealRun(chosen, dungeon, missionId))
+            return 0;
+        return Runs().back().id;
     }
 }

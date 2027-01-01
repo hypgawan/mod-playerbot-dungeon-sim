@@ -226,6 +226,9 @@ namespace PBDSim
     {
         for (Run& run : Runs())
             if (run.state != RUN_RETURNING)
+            {
+                run.interrupted = true;
                 EndRun(run, "Server shutting down");
+            }
     }
 }

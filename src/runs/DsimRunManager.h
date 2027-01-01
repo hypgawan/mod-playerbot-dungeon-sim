@@ -8,7 +8,8 @@
 //   CLEARING   dungeon-clear drives the party; the run is sampled, and ends when the clear stops,
 //              stalls, loses its members or times out (only a full clear is paid)
 //   SIMMING    raids and oversized instances: timed offscreen run, then rewards
-//   RETURNING  the run is archived, the bots go home and the group is disbanded
+//   RETURNING  the run is archived, the bots go home and the group is disbanded; the guild mission
+//              it carried out, if any, is closed with its result (OnMissionRunEnded)
 
 #include "Define.h"
 #include "ObjectGuid.h"
@@ -24,6 +25,9 @@ namespace PBDSim
 {
     // The runs in flight. Commands may edit them (stop); Tick removes the finished ones.
     std::vector<Run>& Runs();
+
+    // The run in flight that carries out this guild mission, or null.
+    Run const* FindMissionRun(uint64 missionId);
     void AddRun(Run const& run);
     uint64 NextRunId();
 

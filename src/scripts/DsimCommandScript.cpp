@@ -10,6 +10,7 @@
 
 #include "common/DsimConfig.h"
 #include "missions/DsimGuildMissions.h"
+#include "missions/DsimMissionState.h"
 #include "monitoring/DsimMonitor.h"
 #include "monitoring/DsimMonitorUtil.h"
 #include "runs/DsimFormation.h"
@@ -122,8 +123,16 @@ public:
             uint32 const now = uint32(GameTime::GetGameTime().count());
             handler->SendSysMessage("Guild missions:");
             for (GuildMission const& m : Missions())
-                handler->PSendSysMessage("  #{} {} - {} left - {} bots (guild {})", m.id, m.dungeonName,
-                    DsimMon::FormatDuration(m.endsAt > now ? m.endsAt - now : 0), uint32(m.members.size()), m.guildId);
+            {
+                MissionView const v = ViewMission(m, now);
+                std::string what = v.state;
+                if (m.mode == DsimMissionState::ModeTimed)
+                    what = DsimMon::FormatDuration(v.secondsLeft) + " left";
+                else if (v.runId)
+                    what += ", run #" + std::to_string(v.runId);
+                handler->PSendSysMessage("  #{} {} - {} - {} bots (guild {})", m.id, m.dungeonName, what,
+                    uint32(m.members.size()), m.guildId);
+            }
         }
         if (Cfg().RecoveryEnable && JournalSize() > 0)
             handler->PSendSysMessage("Recovery journal: {} bot(s) tracked (see .dngsim cleanup).", JournalSize());
@@ -196,6 +205,7 @@ public:
         {
             if (r.id == runId)
             {
+                r.interrupted = true;   // not the party's doing: a guild mission is interrupted, not failed
                 EndRun(r, "Stopped by a GM");
                 handler->PSendSysMessage("DungeonSim: recalling run #{}.", runId);
                 return true;

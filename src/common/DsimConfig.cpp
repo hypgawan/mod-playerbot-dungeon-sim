@@ -6,7 +6,6 @@
 #include "common/DsimRobust.h"
 #include "compat/IpBridge.h"
 #include "content/DsimContent.h"
-#include "missions/DsimMissionDuration.h"
 #include "rewards/DsimLoot.h"
 
 #include <algorithm>
@@ -48,9 +47,7 @@ namespace PBDSim
             Bound("ClearsToAdvanceTier", s.ClearsToAdvanceTier, 1u, 1000u);
             Bound("AwardItemsPerRun", s.AwardItemsPerRun, 0u, 10u);
             Bound("GuildMissions.ItemsPerBot", s.GuildMissionItemsPerBot, 0u, 10u);
-            Bound("GuildMissions.MinSeconds", s.GuildMissionMinSeconds, 1u, DsimMissionDuration::CapSeconds);
-            Bound("GuildMissions.MaxSeconds", s.GuildMissionMaxSeconds, 1u, DsimMissionDuration::CapSeconds);
-            Bound("GuildMissions.RandomPercent", s.GuildMissionRandomPercent, 0u, DsimMissionDuration::MaxRandomPercent);
+            Bound("GuildMissions.ResultSeconds", s.GuildMissionResultSeconds, 0u, 86400u);
             Bound("PersonalLoot.ItemsPerKill", s.PersonalLootItemsPerKill, 0u, 10u);
             Bound("PersonalLoot.Range", s.PersonalLootRange, 10.0f, 500.0f);
             Bound("Safety.ShutdownRecallSeconds", s.ShutdownRecallSeconds, 0u, 3600u);
@@ -68,8 +65,6 @@ namespace PBDSim
             // A stall limit longer than the run cap could never fire.
             if (s.StallMinutes > s.MaxRunMinutes)
                 s.StallMinutes = s.MaxRunMinutes;
-            if (s.GuildMissionMaxSeconds < s.GuildMissionMinSeconds)
-                s.GuildMissionMaxSeconds = s.GuildMissionMinSeconds;
         }
     }
 
@@ -97,7 +92,7 @@ namespace PBDSim
 
         s.AwardEnabled = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.AwardEnabled", true);
         s.AwardPrefixedBotsOnly = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.AwardPrefixedBotsOnly", true);
-        s.AwardItemsPerRun = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.AwardItemsPerRun", 1);
+        s.AwardItemsPerRun = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.AwardItemsPerRun", 0);
         s.AwardEquip = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.AwardEquip", true);
         s.AwardGoldCopper = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.AwardGoldCopper", 50000);
         s.ClearsToAdvanceTier = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.ClearsToAdvanceTier", 8);
@@ -116,12 +111,8 @@ namespace PBDSim
         LoadPrefixedBotAccounts();
 
         s.GuildMissionsEnabled = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.GuildMissions.Enable", true);
-        s.GuildMissionMinSeconds = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.GuildMissions.MinSeconds", 480);
-        s.GuildMissionMaxSeconds = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.GuildMissions.MaxSeconds", 1200);
-        s.GuildMissionRandomPercent = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.GuildMissions.RandomPercent", 20);
-        s.GuildMissionItemsPerBot = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.GuildMissions.ItemsPerBot", 2);
-        if (s.GuildMissionMaxSeconds < s.GuildMissionMinSeconds)
-            s.GuildMissionMaxSeconds = s.GuildMissionMinSeconds;
+        s.GuildMissionItemsPerBot = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.GuildMissions.ItemsPerBot", 0);
+        s.GuildMissionResultSeconds = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.GuildMissions.ResultSeconds", 600);
 
         s.SimDurationMinutes = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.SimDurationMinutes", 30);
         s.RequireRealAttunement = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.RequireRealAttunement", false);

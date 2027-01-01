@@ -22,12 +22,23 @@
 #include "runs/DsimRunManager.h"
 #include "scripts/DsimMissionCommands.h"
 
+#include <algorithm>
 #include <mutex>
 #include <shared_mutex>
 #include <string>
 
 namespace PBDSim
 {
+    namespace
+    {
+        // A free-text field of a GBM| line: a '|' would shift every later field.
+        std::string ProtoField(std::string v)
+        {
+            std::replace(v.begin(), v.end(), '|', '/');
+            return v;
+        }
+    }
+
     bool HandleMissionRoster(ChatHandler* handler)
     {
         Player* owner = handler->GetPlayer();
@@ -83,6 +94,7 @@ namespace PBDSim
     }
 
     // `.dngsim mission send <dungeonId> [name1 .. name5]`: without names the server picks the party.
+    // GBM|DISPATCHED|id|dungeon|endsAt|members: endsAt is the run's time limit, not when it ends.
     bool HandleMissionSend(ChatHandler* handler, uint32 dungeonId, Acore::ChatCommands::Tail names)
     {
         GuildMission mission;
@@ -110,12 +122,14 @@ namespace PBDSim
                 if (mission.guildId != owner->GetGuildId())
                     continue;
                 // GBM|MISSION|id|name|secondsLeft|rewarded|members|totalSeconds|dungeonId
-                // (the last two are optional extras: older addons ignore them)
-                handler->PSendSysMessage("GBM|MISSION|{}|{}|{}|{}|{}|{}|{}", mission.id, mission.dungeonName,
-                    mission.endsAt > now ? mission.endsAt - now : 0,
-                    uint32(mission.rewarded.size()), uint32(mission.members.size()),
-                    mission.endsAt > mission.startedAt ? mission.endsAt - mission.startedAt : 0,
-                    mission.dungeonId);
+                //   |state|bossesKilled|bossesTotal|elapsedSeconds|outcome
+                // (everything after members is an extra: older addons ignore it)
+                MissionView const v = ViewMission(mission, now);
+                handler->PSendSysMessage("GBM|MISSION|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}", mission.id,
+                    ProtoField(mission.dungeonName), v.secondsLeft,
+                    uint32(mission.rewarded.size()), uint32(mission.members.size()), v.totalSeconds,
+                    mission.dungeonId, v.state, v.bossesKilled, v.bossesTotal, v.elapsedSeconds,
+                    ProtoField(mission.outcome));
                 ++count;
             }
         }
@@ -126,6 +140,7 @@ namespace PBDSim
     // Machine-readable mission detail for addons, restricted to the caller's own guild:
     //   GBM|MDETAIL_BEGIN|id
     //   GBM|MDETAIL|id|dungeon|dungeonId|secondsLeft|totalSeconds|rewarded|members
+    //              |state|bossesKilled|bossesTotal|elapsedSeconds|outcome   (extras, as in GBM|MISSION)
     //   GBM|MBOT|id|name|level|classId|role|online|rewarded      (role: 1 tank, 2 healer, 3 dps, 0 unknown)
     //   GBM|MDETAIL_END|id
     bool HandleMissionDetail(ChatHandler* handler, Optional<std::string> idArg)
@@ -143,10 +158,11 @@ namespace PBDSim
             if (m.id != id || m.guildId != owner->GetGuildId())
                 continue;
             uint32 const now = uint32(GameTime::GetGameTime().count());
+            MissionView const v = ViewMission(m, now);
             handler->PSendSysMessage("GBM|MDETAIL_BEGIN|{}", m.id);
-            handler->PSendSysMessage("GBM|MDETAIL|{}|{}|{}|{}|{}|{}|{}", m.id, m.dungeonName, m.dungeonId,
-                m.endsAt > now ? m.endsAt - now : 0, m.endsAt > m.startedAt ? m.endsAt - m.startedAt : 0,
-                uint32(m.rewarded.size()), uint32(m.members.size()));
+            handler->PSendSysMessage("GBM|MDETAIL|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}", m.id, ProtoField(m.dungeonName),
+                m.dungeonId, v.secondsLeft, v.totalSeconds, uint32(m.rewarded.size()), uint32(m.members.size()),
+                v.state, v.bossesKilled, v.bossesTotal, v.elapsedSeconds, ProtoField(m.outcome));
             for (BotLine const& b : MissionBotLines(m))
                 handler->PSendSysMessage("GBM|MBOT|{}|{}|{}|{}|{}|{}|{}", m.id, b.name, uint32(b.level),
                     uint32(b.classId), uint32(b.role), b.online ? 1u : 0u, b.rewarded ? 1u : 0u);

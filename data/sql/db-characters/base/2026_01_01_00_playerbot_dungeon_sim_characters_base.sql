@@ -24,10 +24,12 @@ CREATE TABLE IF NOT EXISTS `playerbot_guild_mission` (
   `guild_id` int(10) unsigned NOT NULL,
   `dungeon_template_id` int(10) unsigned NOT NULL,
   `dungeon_name` varchar(100) NOT NULL,
-  `state` tinyint(3) unsigned NOT NULL DEFAULT 0 COMMENT '0 active, 1 completed, 2 cancelled',
+  `state` tinyint(3) unsigned NOT NULL DEFAULT 0 COMMENT '0 open, 1 completed, 2 failed, 3 interrupted',
   `started_at` int(10) unsigned NOT NULL,
   `ends_at` int(10) unsigned NOT NULL,
   `completed_at` int(10) unsigned NOT NULL DEFAULT 0,
+  `mode` tinyint(3) unsigned NOT NULL DEFAULT 0 COMMENT '0 timed (older versions), 1 real run',
+  `outcome` varchar(255) NOT NULL DEFAULT '',
   PRIMARY KEY (`id`),
   KEY `idx_guild_state` (`guild_id`,`state`),
   KEY `idx_ends` (`state`,`ends_at`)

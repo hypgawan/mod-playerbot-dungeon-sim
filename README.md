@@ -2,8 +2,9 @@
 
 An [AzerothCore](https://www.azerothcore.org/) module for [mod-playerbots](https://github.com/mod-playerbots/mod-playerbots)
 that makes random bots progress like players. Parties of bots clear real 5-man dungeons while they level, run
-offscreen ("simulated") raids at level cap, and are geared from the real boss loot tables. Only some bots run
-content at any time, so the world fills with bots that are visibly geared and progressing.
+offscreen ("simulated") raids at level cap, and gear up from what they loot. Only some bots run content at any
+time, so the world fills with bots that are visibly geared and progressing. Players can also send their guild's
+bots into real dungeon runs (Guild Bot Missions).
 
 ## Requirements
 
@@ -96,17 +97,23 @@ Then rebuild (step 2). New settings appear in the `.conf.dist` files: copy the o
 - **Simulated raids at level 60**: MC, Onyxia, BWL, ZG/AQ20, AQ40, Naxxramas, credited offscreen while the bots keep
   playing in the world. Upper Blackrock Spire is simulated too. A bot moves to the next raid after
   `ClearsToAdvanceTier` clears of its current one. Bots of level 61 and above do not lead runs yet.
-- **Gear from real loot.** A fully cleared run gives each bot its best upgrades from the bosses' real loot tables,
-  among the items it can wear, plus gold. Legendaries are possible but very rare, and only for geared bots deep into raids.
+- **Gear from real loot.** Bots keep what they loot in the run. A fully cleared run also pays gold and a ladder
+  credit. If you want a faster climb, `AwardItemsPerRun` (off by default) adds guaranteed upgrades from the bosses'
+  real loot tables, among the items the bot can wear. Legendaries are possible but very rare, and only for geared bots
+  deep into raids.
 - **Follows mod-individual-progression** (optional). Bots only run the raids that the players' progression has
   unlocked, and items tied to a progression step only drop once it is reached. Onyxia and Naxxramas use that module's
   level-60 loot; without it their loot is level 80, so level-60 bots only get gold and progress there.
 - **Personal loot for support bots.** In a real player's group, bots get their own roll on every kill, without
   touching the player's loot.
-- **Guild Bot Missions.** From the addon, send five of your guild's bots on a timed mission; they come back with loot.
+- **Guild Bot Missions.** From the addon, send five of your guild's bots into a real dungeon run: they are grouped,
+  sent into the instance and clear it like the random runs, and the Missions tab follows their bosses. A full clear
+  pays them (gold, ladder credit and, with `GuildMissions.ItemsPerBot`, guaranteed upgrades); a failed run keeps
+  only what they looted. A mission starts at once, whatever `MaxConcurrentRuns` says.
   Let the server pick the party, or pick the five bots yourself (1 tank, 1 healer, 3 DPS at or above the dungeon's
   minimum level: a higher bot can run it too)
   and save the party as a roster to send it again, to any dungeon, in one click.
+  Only your guild's random bots can go, not your altbots.
 - **A living world.** Forming groups advertise in the LFG channel (optionally Trade and General).
 
 Everything is tunable in `conf/mod_playerbot_dungeon_sim.conf.dist`.
@@ -152,8 +159,10 @@ Timeline (last 6 of 6):
   the clear goes on after the last boss until those are done. Objectives are not needed for the pay.
 - A real 5-man run is **paid only when every boss died**. A wipe, a timeout, a stall or a clear that stopped early pays
   nothing, and the timeline says why.
-- Simulated raids and guild missions are timed: they have a bot list but no clear state.
-- Run history is kept in memory (the last 10 runs) and lost on restart. Guild missions are saved and resume.
+- Simulated raids are timed: they have a bot list but no clear state. A guild mission shows its state and, while it
+  runs, the id of its run: `.dngsim status <run id>` then gives the clear state.
+- Run history is kept in memory (the last 10 runs) and lost on restart. Guild missions are saved, but their run does
+  not survive a restart: a mission still running when the server stops ends as interrupted, unpaid.
 
 ## Safety
 
@@ -238,13 +247,30 @@ guild only):
 
 ```
 GBM|MDETAIL_BEGIN|<missionId>
-GBM|MDETAIL|<missionId>|<dungeon>|<dungeonId>|<secondsLeft>|<totalSeconds>|<rewarded>|<members>
+GBM|MDETAIL|<missionId>|<dungeon>|<dungeonId>|<secondsLeft>|<totalSeconds>|<rewarded>|<members>|<state>|<bossesKilled>|<bossesTotal>|<elapsedSeconds>|<outcome>
 GBM|MBOT|<missionId>|<name>|<level>|<classId>|<role>|<online 0/1>|<rewarded 0/1>     (one per bot)
 GBM|MDETAIL_END|<missionId>
 ```
 
-`role`: `1` tank, `2` healer, `3` dps, `0` unknown. Errors: `GBM|ERROR|<text>`. `.dngsim mission status` lines end
-with `<totalSeconds>|<dungeonId>`.
+`role`: `1` tank, `2` healer, `3` dps, `0` unknown. Errors: `GBM|ERROR|<text>`.
+
+`.dngsim mission status` lists the guild's missions between `GBM|MISSION_BEGIN` and `GBM|MISSION_END|<count>`, one
+`GBM|MISSION|<missionId>|<dungeon>|<secondsLeft>|<rewarded>|<members>|<totalSeconds>|<dungeonId>|<state>|<bossesKilled>|<bossesTotal>|<elapsedSeconds>|<outcome>`
+per mission. `state`:
+
+| State | Meaning |
+|---|---|
+| `starting` | The party is grouped and on its way into the dungeon |
+| `clearing` | The party is inside, dungeon-clear drives it; `bossesKilled`/`bossesTotal` follow the clear |
+| `cleared` | Every boss died, the bots were paid |
+| `failed` | The run ended without a full clear (wipes, stall, time limit); `outcome` says why |
+| `interrupted` | A shutdown, a restart or a GM stopped the run |
+| `timed` | A timed mission dispatched by an older version of the module (`secondsLeft` is exact) |
+
+A finished mission stays in the list for `GuildMissions.ResultSeconds`. For a real run, `totalSeconds` is its time
+limit (`MaxRunMinutes`) and `secondsLeft` the time until that limit, so an older addon still draws a bar.
+When the run of a mission ends, its owner (if online) gets `GBM|MISSION_DONE|<missionId>|<state>|<dungeon>|<outcome>`.
+A `|` inside `dungeon` or `outcome` is sent as `/`.
 
 `.dngsim mission roster` lists the guild's bots between `GBM|ROSTER_BEGIN` and `GBM|ROSTER_END|<count>`, one
 `GBM|ROSTER|<name>|<level>|<role tank/healer/dps>|<ready/busy>|<classId>` per bot.
@@ -255,13 +281,14 @@ with `<totalSeconds>|<dungeonId>`.
 `.dngsim mission send <templateId> <tank> <healer> <dps> <dps> <dps>` sends the five named bots (any order). Each must
 be an idle bot of your guild at or above the dungeon's minimum level (higher is fine), and together they must be 1 tank, 1 healer and 3 DPS
 by the role the roster shows. Without names the server picks the party, bots in the dungeon's level range first,
-higher bots only to fill in. Success: `GBM|DISPATCHED|<missionId>|<dungeon>|<endsAt>|<members>`.
+higher bots only to fill in. The party is grouped and sent in at once. Success:
+`GBM|DISPATCHED|<missionId>|<dungeon>|<endsAt>|<members>` (`endsAt`: the run's time limit, game time).
 
 Errors are `GBM|ERROR|<English text>|<code>|<arg>...`; an addon shows the text as is, or translates the code:
 
 | Code | Args | Meaning |
 |---|---|---|
-| `disabled` | | Guild missions are disabled on the server |
+| `disabled` | | Guild missions (or the whole module) are disabled on the server |
 | `no_guild` | | The caller is not in a guild |
 | `unknown_dungeon` | | Unknown template id, or the dungeon is disabled or locked by progression |
 | `need_tank_healer` | | Server pick: no idle tank or healer at or above the minimum level |
@@ -275,6 +302,7 @@ Errors are `GBM|ERROR|<English text>|<code>|<arg>...`; an addon shows the text a
 | `level` | `name`, `level`, `min`, `max` | Player pick: the bot is below the dungeon's minimum level |
 | `usage_detail` | | `.dngsim mission detail` without a valid id |
 | `unknown_mission` | | No such mission in the caller's guild |
+| `start_failed` | | The party could not be grouped or a picked bot went offline; try again |
 
 New fields are only ever appended to a line, so an older addon keeps working with a newer server.
 

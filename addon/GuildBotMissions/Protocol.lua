@@ -2,7 +2,11 @@
 -- Format: the module's README, "Addon protocol". Fields are only ever appended to a line, so every
 -- optional field below may be missing on an older server.
 --   GBM|ROSTER_BEGIN / GBM|ROSTER|name|level|role|ready|classId / GBM|ROSTER_END|count
---   GBM|MISSION_BEGIN / GBM|MISSION|id|name|secondsLeft|rewarded|members|totalSeconds|dungeonId / GBM|MISSION_END|count
+--   GBM|MISSION_BEGIN / GBM|MISSION|id|name|secondsLeft|rewarded|members|totalSeconds|dungeonId
+--       |state|bossesKilled|bossesTotal|elapsedSeconds|outcome / GBM|MISSION_END|count
+--     state: timed (old offscreen mission, time left is exact), starting, clearing (a real run),
+--            cleared, failed, interrupted (finished, still shown for a while); missing on old servers
+--   GBM|MISSION_DONE|id|state|dungeon|outcome   (pushed when the run of a mission ends)
 --   GBM|DISPATCHED|id|dungeon|endsAt|members
 --   GBM|ERROR|text|code|args...
 
@@ -112,8 +116,24 @@ function handlers.MISSION(f)
     end
     local d = GBM.FindDungeon(tonumber(f[9])) or GBM.FindDungeonByName(f[4])
     pendingMissions = pendingMissions or {}
+    local state = f[10]
+    if state == "" or state == "timed" then state = nil end   -- nil: the countdown of a timed mission
     pendingMissions[#pendingMissions + 1] = { id = id, name = f[4], remaining = remaining, total = total,
-        rewarded = tonumber(f[6]) or 0, members = tonumber(f[7]) or 5, dungeonId = d and d[1], at = GetTime() }
+        rewarded = tonumber(f[6]) or 0, members = tonumber(f[7]) or 5, dungeonId = d and d[1], at = GetTime(),
+        state = state, killed = tonumber(f[11]) or 0, bosses = tonumber(f[12]) or 0,
+        elapsed = tonumber(f[13]) or 0, outcome = f[14] or "" }
+end
+
+-- The translated end of a mission, for the chat frame.
+function Protocol.DoneText(state, dungeon, outcome)
+    if state == "cleared" then return L.doneCleared:format(dungeon) end
+    if state == "interrupted" then return L.doneInterrupted:format(dungeon) end
+    return L.doneFailed:format(dungeon, outcome ~= "" and outcome or L.missionFailed)
+end
+
+function handlers.MISSION_DONE(f)
+    GBM:Print(Protocol.DoneText(f[4] or "", f[5] or "", f[6] or ""))
+    if GBM.frame and GBM.frame:IsShown() then Protocol.RequestRefresh() end
 end
 
 function handlers.MISSION_END()

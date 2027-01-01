@@ -14,6 +14,8 @@
 #include "DungeonClearControl.h"
 
 #include "common/DsimPlayerUtil.h"
+#include "missions/DsimGuildMissions.h"
+#include "missions/DsimMissionState.h"
 #include "monitoring/DsimMonitorUtil.h"
 
 #include <algorithm>
@@ -292,7 +294,10 @@ namespace PBDSim
         for (BotLine const& b : bots)
             if (b.guid == run.leaderGuid)
                 leaderName = b.name;
-        out.push_back(std::string("Mode: ") + (run.mode == RUN_MODE_REAL ? "real 5-man" : "simulated raid (offscreen)")
+        std::string mode = run.mode == RUN_MODE_REAL ? "real 5-man" : "simulated raid (offscreen)";
+        if (run.missionId)
+            mode += ", guild mission #" + std::to_string(run.missionId);
+        out.push_back("Mode: " + mode
             + " | Guild: " + (run.guildId ? std::to_string(run.guildId) : std::string("none"))
             + " | Bots: " + std::to_string(run.members.size()) + " | Leader: " + leaderName);
 
@@ -358,17 +363,31 @@ namespace PBDSim
     {
         std::vector<std::string> out;
         uint32 const now = uint32(GameTime::GetGameTime().count());
-        uint32 const left = mission.endsAt > now ? mission.endsAt - now : 0;
-        uint32 const total = mission.endsAt > mission.startedAt ? mission.endsAt - mission.startedAt : 0;
-        out.push_back("Guild mission #" + std::to_string(mission.id) + " " + mission.dungeonName + " - "
-            + (left ? "in progress, " + DsimMon::FormatDuration(left) + " left of " + DsimMon::FormatDuration(total)
-                    : std::string("time is up, waiting for rewards")));
+        MissionView const v = ViewMission(mission, now);
+        std::string head = "Guild mission #" + std::to_string(mission.id) + " " + mission.dungeonName + " - ";
+        if (mission.mode == DsimMissionState::ModeTimed)
+            head += v.secondsLeft ? "in progress, " + DsimMon::FormatDuration(v.secondsLeft) + " left of "
+                                        + DsimMon::FormatDuration(v.totalSeconds)
+                                  : std::string("time is up, waiting for rewards");
+        else
+        {
+            head += std::string(v.state) + ", " + DsimMon::FormatDuration(v.elapsedSeconds);
+            if (v.bossesTotal)
+                head += ", bosses " + std::to_string(v.bossesKilled) + "/" + std::to_string(v.bossesTotal);
+            if (v.runId)
+                head += " (run #" + std::to_string(v.runId) + ")";
+            if (!mission.outcome.empty())
+                head += ": " + mission.outcome;
+        }
+        out.push_back(head);
         std::string ownerName = "guid " + std::to_string(mission.ownerGuid);
         if (CharacterCacheEntry const* e = sCharacterCache->GetCharacterCacheByGuid(ObjectGuid::Create<HighGuid::Player>(mission.ownerGuid)))
             ownerName = e->Name;
         out.push_back("Guild: " + std::to_string(mission.guildId) + " | Sent by: " + ownerName
             + " | Bots: " + std::to_string(mission.members.size()) + ", rewarded: " + std::to_string(mission.rewarded.size()));
-        out.push_back("Type: simulated mission (timed rewards, no live dungeon run, so there is no clear state)");
+        out.push_back(mission.mode == DsimMissionState::ModeTimed
+            ? "Type: timed mission of an older version (offscreen, paid when its time is up)"
+            : "Type: real run (see .dngsim status <run id> while it runs)");
         out.push_back("Bots:");
         for (BotLine const& b : MissionBotLines(mission))
             out.push_back(FormatBotLine(b));

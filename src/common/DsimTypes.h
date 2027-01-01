@@ -84,6 +84,7 @@ namespace PBDSim
         uint8 state = RUN_ENTERING;
         uint8 mode = RUN_MODE_REAL;
         uint32 guildId = 0;      // non-zero if this is a guild run
+        uint64 missionId = 0;    // non-zero: the run of this guild mission (DsimGuildMissions)
         uint32 stateMs = 0;
         uint32 totalMs = 0;
         bool clearStarted = false;
@@ -121,6 +122,8 @@ namespace PBDSim
         uint32 objectivesTotal = 0;
         bool bossBaselineSet = false; // the first sample is a baseline, not a kill
         std::string outcome;          // set when the run ends
+        bool cleared = false;         // every boss was killed (the run was paid)
+        bool interrupted = false;     // ended by the server, not by the party (shutdown, module disabled)
     };
 
     // Records a notable event in the run's timeline (shown by `.dngsim status <id>`).
@@ -154,15 +157,22 @@ namespace PBDSim
         bool rewarded = false; // guild missions only
     };
 
+    // A guild mission (see DsimGuildMissions.h). `mode`, `state`: DsimMissionState values.
     struct GuildMission
     {
         uint64 id = 0;
+        uint8 mode = 1;            // DsimMissionState::ModePhysical; ModeTimed for missions of older versions
+        uint8 state = 0;           // DsimMissionState::Open until its run ends
+        std::string outcome;       // how the run ended (physical missions)
+        uint32 finishedAt = 0;     // game time the run ended
+        uint32 bossesKilled = 0;   // boss progress when the run ended (physical missions)
+        uint32 bossesTotal = 0;
         uint32 ownerGuid = 0;
         uint32 guildId = 0;
         uint32 dungeonId = 0;
         std::string dungeonName;
         uint32 startedAt = 0;
-        uint32 endsAt = 0;
+        uint32 endsAt = 0;         // timed: when it pays; physical: the run's time limit
         std::vector<uint32> members;
         std::unordered_set<uint32> rewarded;
         std::unordered_map<uint32, uint8> roles;   // a BotRole value per member (persisted with the member)

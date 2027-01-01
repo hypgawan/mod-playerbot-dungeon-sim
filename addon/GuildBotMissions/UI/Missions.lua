@@ -1,5 +1,7 @@
--- Right column, "Missions" tab: one card per running mission of the guild, with a progress bar.
--- The bars move every second (UI.TickMissions) without a full refresh.
+-- Right column, "Missions" tab: one card per mission of the guild, with a progress bar.
+-- A real run shows its bosses killed and the time since it left; a finished one its result for a
+-- while (hover the card for how it ended). A timed mission (older server) shows its countdown.
+-- The texts move every second (UI.TickMissions) without a full refresh.
 
 local GBM = LibStub("AceAddon-3.0"):GetAddon("GuildBotMissions")
 local L = LibStub("AceLocale-3.0"):GetLocale("GuildBotMissions")
@@ -55,6 +57,17 @@ local function MakeCard(i)
     c.eta = UI.Text(c, "GameFontHighlightSmall", "CENTER")
     c.eta:SetPoint("TOP", c.state, "BOTTOM", 0, -8)
     c.eta:SetWidth(110)
+
+    c:EnableMouse(true)
+    c:SetScript("OnEnter", function(self)
+        local m = self.mission
+        if not m or not m.outcome or m.outcome == "" then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(self.name:GetText() or "")
+        GameTooltip:AddLine(m.outcome, 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    c:SetScript("OnLeave", function() GameTooltip:Hide() end)
     cards[i] = c
     return c
 end
@@ -73,11 +86,44 @@ local function Remaining(m)
     return math.max(0, m.remaining - (GetTime() - m.at))
 end
 
--- Progress, state and time left of each card (cheap: runs every second while missions run).
+local function Minutes(seconds)
+    return seconds < 60 and L.etaShort or L.elapsed:format(math.floor(seconds / 60))
+end
+
+-- A real run: bosses killed on the bar, the time since it left, or its result once finished.
+local STATES = {
+    starting = { "stStarting", UI.GREEN, { 0, 0.8, 0 }, true },
+    clearing = { "stClearing", UI.GREEN, { 0, 0.8, 0 }, true },
+    cleared = { "done", UI.GOLD, { 1, 0.82, 0 } },
+    failed = { "stFailed", { 1, 0.3, 0.3 }, { 0.8, 0.1, 0.1 } },
+    interrupted = { "stInterrupted", { 0.6, 0.6, 0.6 }, { 0.5, 0.5, 0.5 } },
+}
+
+local function TickRun(c, m)
+    local look = STATES[m.state] or STATES.failed
+    local pct = 0
+    if m.state == "cleared" then
+        pct = 100
+    elseif m.bosses > 0 then
+        pct = math.floor(100 * m.killed / m.bosses + 0.5)
+    end
+    c.bar:SetValue(math.min(100, math.max(0, pct)))
+    c.pct:SetText(m.bosses > 0 and L.bosses:format(m.killed, m.bosses) or (pct .. "%"))
+    c.state:SetText(L[look[1]])
+    UI.SetColor(c.state, look[2])
+    c.bar:SetStatusBarColor(look[3][1], look[3][2], look[3][3])
+    local elapsed = m.elapsed
+    if look[4] then elapsed = elapsed + (GetTime() - m.at) end   -- still running: the clock goes on
+    c.eta:SetText(Minutes(elapsed))
+end
+
+-- Progress, state and time of each card (cheap: runs every second while missions run).
 function UI.TickMissions()
     for i, m in ipairs(GBM.state.missions) do
         local c = cards[i]
-        if c then
+        if c and m.state then
+            TickRun(c, m)
+        elseif c then
             local rem = Remaining(m)
             local pct = 0
             if m.total > 0 then pct = math.floor(100 * (m.total - rem) / m.total + 0.5) end
@@ -108,6 +154,7 @@ function UI.RefreshMissions()
         c.name:SetText(d and GBM.DungeonText(d) or m.name)
         UI.SetDungeonTexture(c.thumb, d)
         UI.SetBorder(c, (d and d[1] == GBM.state.selectedId) and UI.GOLD or UI.BORDER)
+        c.mission = m
         c:Show()
     end
     for i = #missions + 1, #cards do cards[i]:Hide() end

@@ -4,9 +4,10 @@
 #   mod-playerbot-dungeon-sim (autonomous rebuild)
 #
 #   Forms parties of bots and hands them to mod-dungeon-clear, which plays the
-#   dungeon for real: XP and loot come from the kills. On top of that, a full clear
-#   gives each bot a reward from the bosses' loot tables. Raids and guild missions
-#   are simulated: they are timed, and pay from the same tables.
+#   dungeon for real: XP and loot come from the kills. Guild missions are real runs
+#   too. A full clear pays gold and a progression credit, plus, if you want them,
+#   guaranteed upgrades from the bosses' loot tables (off by default). Raids are
+#   still simulated: they are timed, and pay from the same tables.
 #   Requires mod-dungeon-clear with:
 #       DungeonClear.AllowAutonomousBotRuns = 1
 #
@@ -137,9 +138,12 @@ PlayerbotDungeonSim.ReturnToCityOnEnd = 1
 
 #
 #   ---- progression / gearing ----
-#   Guaranteed gearing on a real completion, pulled from the bosses' real loot
-#   tables (creature_loot_template). This is what makes a fresh 60 climb from
-#   greens -> dungeon blues -> tiers even if live looting was imperfect.
+#   Rewards of a real completion: gold, a ladder credit and, optionally, guaranteed
+#   upgrades pulled from the bosses' real loot tables (creature_loot_template), on
+#   top of what the bots looted themselves. The guaranteed upgrades are off by
+#   default (AwardItemsPerRun, GuildMissions.ItemsPerBot = 0): the bots then gear
+#   up from their own drops only. Raise them for a faster climb from greens to
+#   dungeon blues to tiers.
 #   With mod-individual-progression, items tied to a progression step only drop once
 #   that step is reached (see ProgressionPolicy), and Onyxia and Naxxramas use its
 #   level-60 loot.
@@ -166,11 +170,12 @@ PlayerbotDungeonSim.AwardPrefixedBotsOnly = 1
 
 #
 #    PlayerbotDungeonSim.AwardItemsPerRun
-#        How many best slot-upgrades each bot may receive per completed run. Keep
-#        low for gradual gearing.
-#        Default: 1
+#        How many guaranteed best slot-upgrades each bot receives per completed run
+#        (and per simulated raid). 0 = none: the bots keep only what they looted.
+#        Guild missions use GuildMissions.ItemsPerBot instead.
+#        Default: 0
 #
-PlayerbotDungeonSim.AwardItemsPerRun = 1
+PlayerbotDungeonSim.AwardItemsPerRun = 0
 
 #
 #    PlayerbotDungeonSim.AwardEquip
@@ -288,38 +293,40 @@ PlayerbotDungeonSim.PersonalLoot.Range = 200
 
 #
 #   ---- player-dispatched guild missions ----
-#   The Guild Bot Missions addon dispatches an idle tank/healer/3-DPS party
-#   made only from prefixed-account bots in the invoking player's guild.
-#   Missions persist in the characters database and award real dungeon
-#   boss-table upgrades when the bots return.
+#   The Guild Bot Missions addon sends a tank/healer/3-DPS party of idle prefixed-
+#   account bots from the invoking player's guild into a dungeon. The mission is a
+#   real run, driven by mod-dungeon-clear like the random runs above (wipes, stalls
+#   and the time limit apply), and it starts at once: MaxConcurrentRuns and
+#   StageInCity do not hold it back. Only a full clear pays the bots. A mission
+#   whose run is cut by a shutdown or a restart ends as interrupted, unpaid.
+#   Missions are stored in the characters database. Needs PlayerbotDungeonSim.Enable.
 #
 PlayerbotDungeonSim.GuildMissions.Enable = 1
 
 #
-#    PlayerbotDungeonSim.GuildMissions.MinSeconds
-#    PlayerbotDungeonSim.GuildMissions.MaxSeconds
-#    PlayerbotDungeonSim.GuildMissions.RandomPercent
-#        Mission length follows the dungeon's minimum level: MinSeconds for the lowest
-#        dungeon (Ragefire Chasm, 13), MaxSeconds for the top dungeons (minimum level 58:
-#        Stratholme, Scholomance, Upper Blackrock Spire), in between
-#        for the others (Uldaman: about 15 minutes with the defaults). RandomPercent is
-#        added or taken off at random (0-50). No mission lasts more than 30 minutes
-#        (1800 seconds): higher values are lowered to that.
-#        Default: 480 (8 min), 1200 (20 min), 20
+#    PlayerbotDungeonSim.GuildMissions.ItemsPerBot
+#        Guaranteed upgrades from the dungeon's boss loot tables given to each bot of
+#        a cleared mission, on top of what it looted. 0 = none.
+#        Default: 0
 #
-PlayerbotDungeonSim.GuildMissions.MinSeconds = 480
-PlayerbotDungeonSim.GuildMissions.MaxSeconds = 1200
-PlayerbotDungeonSim.GuildMissions.RandomPercent = 20
+PlayerbotDungeonSim.GuildMissions.ItemsPerBot = 0
 
-# Maximum random usable upgrades awarded to each bot per completed mission.
-PlayerbotDungeonSim.GuildMissions.ItemsPerBot = 2
+#
+#    PlayerbotDungeonSim.GuildMissions.ResultSeconds
+#        How long a finished mission (cleared, failed or interrupted) stays on the
+#        addon's Missions tab, so that the player sees how it went. 0 = taken off
+#        at once.
+#        Default: 600
+#
+PlayerbotDungeonSim.GuildMissions.ResultSeconds = 600
 
 #
 #    PlayerbotDungeonSim.GuildMissions.ExpireDays
-#        A finished mission pays its bots when they are online. A bot that never comes back
-#        (deleted character, retired bot) would keep the mission open for ever, so after this
-#        many days the mission is closed without paying the missing bots (never in the first
-#        hour after a server start, so that bots can log in). 0 = never.
+#        Only for the timed missions dispatched by an older version of the module:
+#        they pay their bots when the bots are online. A bot that never comes back
+#        (deleted character, retired bot) would keep such a mission open for ever, so
+#        after this many days it is closed without paying the missing bots (never in
+#        the first hour after a server start, so that bots can log in). 0 = never.
 #
 #        Default: 7
 #

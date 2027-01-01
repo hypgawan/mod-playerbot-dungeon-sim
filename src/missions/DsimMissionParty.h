@@ -3,8 +3,8 @@
 
 // Party rules of a guild mission whose bots the player picked by name (`.dngsim mission send <id> <5 names>`).
 // Pure logic with no AzerothCore dependency, unit-tested in tools/test_mission_party.cpp.
-// Missions are simulated, so only the composition is enforced here: exactly one tank, one healer and
-// three DPS, five distinct bots. Each bot's own eligibility (guild, idle, minimum level) is checked by
+// Only the composition is enforced here: exactly one tank, one healer and three DPS, five distinct
+// bots (dungeon-clear needs a tank to lead the run). Each bot's own eligibility (guild, idle, minimum level) is checked by
 // the caller before it gets here.
 
 #include <cstddef>

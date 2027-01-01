@@ -1,8 +1,8 @@
 ## Interface: 30300
 ## Title: Guild Bot Missions
-## Notes: Send your guild bots on simulated dungeon missions: pick the party or let the server choose, save rosters.
+## Notes: Send your guild bots into real dungeon runs: pick the party or let the server choose, save rosters.
 ## Author: mod-playerbot-dungeon-sim
-## Version: 2.3.2
+## Version: 2.4.0
 ## SavedVariables: GuildBotMissionsDB
 
 embeds.xml

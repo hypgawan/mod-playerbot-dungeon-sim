@@ -10,8 +10,8 @@ local GBM = LibStub("AceAddon-3.0"):GetAddon("GuildBotMissions")
 local Party = {}
 GBM.Party = Party
 
--- Missions are simulated: a bot above the dungeon's range can still run it, only the minimum level
--- is a rule. The range (InBand) is a preference: the auto picks take those bots first.
+-- Only the minimum level is a rule: a bot above the dungeon's range can still run it (as on the server).
+-- The range (InBand) is a preference: the auto picks take those bots first.
 local function Eligible(bot, d)
     return bot.level >= d[3]
 end

@@ -1,4 +1,4 @@
--- Guild Bot Missions: send your guild's bots on simulated dungeon missions (mod-playerbot-dungeon-sim).
+-- Guild Bot Missions: send your guild's bots into real dungeon runs (mod-playerbot-dungeon-sim).
 -- Core: the addon object, saved data, shared state, slash command and the player's actions.
 --
 -- Files, in .toc order:
@@ -27,7 +27,8 @@ GBM.state = {
     selectedId = DEFAULT_DUNGEON,
     roster = nil,        -- nil until the first roster arrives; then a list of { name, level, role, ready, classId }
     rosterIndex = {},    -- name -> entry of `roster`
-    missions = {},       -- { id, name, dungeonId, remaining, total, rewarded, members, at }
+    missions = {},       -- { id, name, dungeonId, remaining, total, rewarded, members, at,
+                         --   state, killed, bosses, elapsed, outcome }  (state nil = timed mission)
     slots = {},          -- [1..5] = bot name or nil, in GBM.SLOT_ROLES order
     sticky = nil,        -- { text, r, g, b }: last dispatch result or error, kept until the next action
     awaiting = false,    -- a mission request is out: no second one until the server answers

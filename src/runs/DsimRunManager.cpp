@@ -17,6 +17,7 @@
 #include "common/DsimConfig.h"
 #include "common/DsimPlayerUtil.h"
 #include "compat/BotActivityRegistry.h"
+#include "missions/DsimGuildMissions.h"
 #include "monitoring/DsimMonitor.h"
 #include "rewards/DsimLoot.h"
 #include "runs/DsimRunGuards.h"
@@ -435,7 +436,10 @@ namespace PBDSim
             if (run.clearStarted)
             {
                 if (DsimRobust::RunCleared(run.bossesKilled, run.bossesTotal))
+                {
+                    run.cleared = true;
                     AwardRun(run);
+                }
                 else
                     Note(run, "No rewards: not every boss was killed");
             }
@@ -702,6 +706,10 @@ namespace PBDSim
         void AdvanceReturning(Run& run)
         {
             ArchiveRun(run);   // snapshot the bots while they are still grouped
+            // Before the trip home: SendHome takes each bot out of the world at once, and the mission
+            // reads who is still in it to record who was paid.
+            if (run.missionId)
+                OnMissionRunEnded(run);
             ReturnAndDisband(run);
             run.id = 0;  // flag for removal by the caller
         }
@@ -860,6 +868,16 @@ namespace PBDSim
     std::vector<Run>& Runs()
     {
         return g_runs;
+    }
+
+    Run const* FindMissionRun(uint64 missionId)
+    {
+        if (!missionId)
+            return nullptr;
+        for (Run const& r : g_runs)
+            if (r.missionId == missionId && r.id != 0)
+                return &r;
+        return nullptr;
     }
 
     void AddRun(Run const& run)
