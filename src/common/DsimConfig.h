@@ -84,7 +84,6 @@ namespace PBDSim
         bool   AnnounceLfgChat = true;         // bots post in the LFG channel when forming
         bool   AnnounceGeneralChat = true;     // ...and in their current zone General channel
         bool   AnnounceTradeChat = false;      // ...and Trade (city only); off to avoid spam
-        bool   AllowPlayerJoin = true;         // real players may .dngsim join a forming run
 
         // ---- city staging (populate cities with LFG groups) ----
         bool   StageInCity = true;             // all-bot 5-mans loiter in a city, advertising, before entering

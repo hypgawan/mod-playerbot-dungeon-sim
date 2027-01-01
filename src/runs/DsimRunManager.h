@@ -22,7 +22,7 @@ class Player;
 
 namespace PBDSim
 {
-    // The runs in flight. Commands may edit them (stop, join); Tick removes the finished ones.
+    // The runs in flight. Commands may edit them (stop); Tick removes the finished ones.
     std::vector<Run>& Runs();
     void AddRun(Run const& run);
     uint64 NextRunId();

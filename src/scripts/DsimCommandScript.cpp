@@ -1,15 +1,12 @@
-// `.dngsim` chat commands: the GM tools (status, start, stop, cleanup) and `join` for players.
+// `.dngsim` chat commands: the GM tools (status, start, stop, cleanup).
 // The `.dngsim mission *` handlers live in DsimMissionCommands.cpp.
 
 #include "Chat.h"
 #include "ChatCommand.h"
 #include "GameTime.h"
-#include "Group.h"
-#include "ObjectAccessor.h"
 #include "Player.h"
 #include "ScriptMgr.h"
 #include "World.h"
-#include "WorldSession.h"
 
 #include "common/DsimConfig.h"
 #include "missions/DsimGuildMissions.h"
@@ -49,7 +46,6 @@ public:
             { "start",  HandleStart,  SEC_GAMEMASTER, Console::Yes },
             { "stop",   HandleStop,   SEC_GAMEMASTER, Console::Yes },
             { "cleanup", HandleCleanup, SEC_GAMEMASTER, Console::Yes },
-            { "join",   HandleJoin,   SEC_PLAYER,     Console::No },
         };
         static ChatCommandTable root = { { "dngsim", sub } };
         return root;
@@ -206,50 +202,6 @@ public:
             }
         }
         handler->SendSysMessage("DungeonSim: no such run.");
-        return true;
-    }
-
-    // A real player rides along on a forming 5-man. Joins the run's group while it
-    // is still assembling; the entry state machine then teleports the player in too.
-    static bool HandleJoin(ChatHandler* handler, Optional<std::string> param)
-    {
-        if (!Cfg().AllowPlayerJoin)
-        {
-            handler->SendSysMessage("DungeonSim: player join is disabled here.");
-            return true;
-        }
-        Player* p = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr;
-        if (!p)
-            return true;
-        if (p->GetGroup())
-        {
-            handler->SendSysMessage("DungeonSim: leave your current group first.");
-            return true;
-        }
-
-        uint64 runId = 0;
-        if (param && !param->empty() && !DsimMon::ParseId(*param, runId))
-            runId = 0;
-
-        for (Run& r : Runs())
-        {
-            if (r.mode != RUN_MODE_REAL || r.state != RUN_ENTERING)
-                continue;
-            if (runId && r.id != runId)
-                continue;
-            Player* leader = ObjectAccessor::FindPlayer(r.leaderGuid);
-            Group* g = leader ? leader->GetGroup() : nullptr;
-            if (!g || g->IsFull())
-                continue;
-            if (g->AddMember(p))
-            {
-                r.members.push_back(p->GetGUID());
-                r.hadHuman = true;
-                handler->PSendSysMessage("DungeonSim: joined run #{} ({}).", r.id, r.name);
-                return true;
-            }
-        }
-        handler->SendSysMessage("DungeonSim: no joinable run right now (see .dngsim status).");
         return true;
     }
 };
