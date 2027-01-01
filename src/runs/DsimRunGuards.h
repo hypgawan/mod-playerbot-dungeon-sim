@@ -19,6 +19,16 @@ namespace PBDSim
     // bots and never clears it. Clears it for every bot of the run. World thread only.
     void HoldRandomBotUpdates(Run const& run);
 
+    // Keeps playerbots from re-leveling the bots of a run (Playerbots.LevelBrackets and
+    // Playerbots.ResetBotLevel): their names are added to playerbots' own ExcludeNames lists, in
+    // memory only. Called again during the run, because `.reload config` rebuilds those lists.
+    // World thread only.
+    void HoldLevelRerolls(Run const& run);
+
+    // Takes a bot's name off those lists again. Names that were listed in
+    // playerbots.conf before the run stay.
+    void ReleaseLevelRerolls(ObjectGuid guid);
+
     // Called from PlayerScript::OnPlayerLevelChanged, after the core has granted the new talent
     // points and before the bot AI handles the level-up packet. From level 20, playerbots'
     // level-up talent pick resets a feral druid without Thick Hide rank 3 to the cat template,

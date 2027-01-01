@@ -179,6 +179,7 @@ namespace PBDSim
                 group->Disband();
                 return false;
             }
+            HoldLevelRerolls(run);       // before the city teleport: a teleporting bot is not found
             HoldRandomBotUpdates(run);   // before any AI tick: almost every recruit carries the flag
             ResetGroupedStrategies(run);
 
@@ -234,6 +235,7 @@ namespace PBDSim
             AddRun(run);
 
             ReserveRunBots(run);
+            HoldLevelRerolls(run);
             AnnounceLfg(leader, run.name, run.guildId != 0, uint32(run.members.size()), RaidGroupSize);
             LOG_INFO("module", "[DungeonSim] Sim raid #{} {} - {} bots{}.",
                 run.id, run.name, uint32(run.members.size()), run.guildId ? " [guild]" : "");

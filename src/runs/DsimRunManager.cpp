@@ -151,22 +151,45 @@ namespace PBDSim
         void ReleaseRunBots(Run const& run)
         {
             for (ObjectGuid const& g : run.members)
+            {
                 BotActivity::Release(g.GetCounter());
+                ReleaseLevelRerolls(g);
+            }
         }
 
+        // True when a real player, or an offline character the run does not know, is in the group.
+        // Such a group belongs to a player and is never disbanded here.
+        bool HasPlayerOrStranger(Group* group, Run const& run)
+        {
+            if (run.hadHuman)
+                return true;
+            for (Group::MemberSlot const& slot : group->GetMemberSlots())
+            {
+                Player* m = ObjectAccessor::FindConnectedPlayer(slot.guid);
+                if (m ? IsHumanPlayer(m)
+                      : std::find(run.members.begin(), run.members.end(), slot.guid) == run.members.end())
+                    return true;
+            }
+            return false;
+        }
+
+        // Sends the bots of a real run home and disbands their group. The bots of a simulated raid stay
+        // where they are: they were never grouped or moved by the run.
         void ReturnAndDisband(Run& run)
         {
             ReleaseRunBots(run);   // free these bots for other activities (incl. world PvP)
             RestoreHomes(run);     // before SendHome, which reads the homebind
+            if (run.mode != RUN_MODE_REAL)
+                return;
             Group* group = nullptr;
             for (ObjectGuid const& g : run.members)
             {
                 Player* m = ObjectAccessor::FindPlayer(g);
-                if (!m)
+                if (!m || IsHumanPlayer(m))
                     continue;
-                if (!group && m->GetGroup())
+                if (!group && m->GetGroup() && !HasPlayerOrStranger(m->GetGroup(), run))
                     group = m->GetGroup();
-                if (run.mode == RUN_MODE_REAL && m->IsInWorld() && !m->IsBeingTeleported())
+                if (m->IsInWorld() && !m->IsBeingTeleported())
                 {
                     ReviveForReturn(m);   // a dead bot is not sent home as a corpse
                     if (Cfg().ReturnToCityOnEnd)
@@ -224,6 +247,7 @@ namespace PBDSim
         }
 
         constexpr uint32 LeaderGraceMs = 10000;
+        constexpr uint32 MembersGraceMs = 10000;   // a map change takes a bot out of the world for a moment
         constexpr uint32 WipeGraceMs = 30000;     // whole party dead this long = a wipe
         constexpr uint32 GuardIntervalMs = 5000;   // HoldRandomBotUpdates cadence
         constexpr float StallMoveYards = 20.0f;   // moving this far from the anchor counts as progress
@@ -306,8 +330,16 @@ namespace PBDSim
             }
         }
 
+        // The smallest party a dungeon run goes on with. MinGroupSize may be higher, for raid sims.
+        uint32 MinDungeonParty()
+        {
+            return std::min<uint32>(Cfg().MinGroupSize, DefaultGroupSize);
+        }
+
         void AdvanceEntering(Run& run, Player* leader)
         {
+            bool const timedOut = run.stateMs > Cfg().EnterTimeoutSeconds * IN_MILLISECONDS;
+
             // Only all-bot groups get force-teleported in. If a real player
             // joined, the party enters the normal way (player walks/summons,
             // bots follow) — we just wait for everyone to be inside.
@@ -316,7 +348,15 @@ namespace PBDSim
             // Leader enters first so the instance exists for the rest.
             if (!OnInstanceMap(leader, run.mapId))
             {
-                if (botOnly && !leader->IsBeingTeleported() && !leader->IsInCombat())
+                // The core can keep refusing the teleport (instance limit, access requirement...).
+                if (timedOut)
+                {
+                    LOG_WARN("module", "[DungeonSim] Run #{} {}: the leader could not enter the dungeon; recalling.",
+                        run.id, run.name);
+                    EndRun(run, "The leader could not enter the dungeon");
+                    NoteStartFailure("The leader could not enter the dungeon.");
+                }
+                else if (botOnly && !leader->IsBeingTeleported() && !leader->IsInCombat())
                     leader->TeleportTo(run.mapId, run.sx, run.sy, run.sz, run.so);
                 return;
             }
@@ -343,7 +383,6 @@ namespace PBDSim
             uint32 const present = CountLivingMembers(run, leader, insideAlive);
 
             bool const everyoneIn = present > 0 && insideAlive >= present;
-            bool const timedOut = run.stateMs > Cfg().EnterTimeoutSeconds * IN_MILLISECONDS;
 
             // The leader must be FULLY settled on the instance before we hand
             // off to the dungeon-clear driver. OnInstanceMap can already be
@@ -355,7 +394,7 @@ namespace PBDSim
             bool const leaderReady =
                 leader && leader->IsInWorld() && !leader->IsBeingTeleported();
 
-            if (leaderReady && (everyoneIn || (timedOut && insideAlive >= Cfg().MinGroupSize)))
+            if (leaderReady && (everyoneIn || (timedOut && insideAlive >= MinDungeonParty())))
             {
                 if (DungeonClearControl::StartAutonomousClear(leader))
                 {
@@ -615,7 +654,8 @@ namespace PBDSim
                     if (m && m->IsInWorld())
                         ++online;
                 }
-                if (DsimRobust::MembersLost(online, Cfg().MinGroupSize))
+                run.membersLostMs = DsimRobust::MembersLost(online, MinDungeonParty()) ? run.membersLostMs + diff : 0;
+                if (run.membersLostMs >= MembersGraceMs)
                 {
                     LOG_WARN("module", "[DungeonSim] Run #{} {}: only {} member(s) left online; ending it.",
                         run.id, run.name, online);
@@ -697,9 +737,9 @@ namespace PBDSim
             return DsimRobust::CheckPartyRoles(missing, tanks, healers);
         }
 
-        // Playerbots rebuilds random bots at another level, with new gear and a random spec, even in
-        // an all-bot group inside a dungeon (QueueLevelReroll): Playerbots.LevelBrackets moves bots
-        // between brackets, Playerbots.ResetBotLevel on a level up. A 5-man left with members far
+        // Backup of HoldLevelRerolls, for a re-level it did not prevent. Playerbots rebuilds random
+        // bots at another level, with new gear and a random spec, even in an all-bot group inside a
+        // dungeon (QueueLevelReroll). A 5-man left with members far
         // under the dungeon's level, or without a tank or a healer, only wipes until the wipe limit:
         // the run ends at once. A sim run is offscreen: it drops the members under the level (an
         // unfit leader ends it). A run with a real player only gets notes: the player decides.
@@ -725,8 +765,7 @@ namespace PBDSim
                 if (names.empty())
                     continue;
 
-                LOG_WARN("module", "[DungeonSim] Run #{} {} (level {}+): playerbots re-leveled {} "
-                    "(Playerbots.LevelBrackets or Playerbots.ResetBotLevel).",
+                LOG_WARN("module", "[DungeonSim] Run #{} {} (level {}+): playerbots re-leveled {}.",
                     run.id, run.name, uint32(run.minLevel), names);
                 Note(run, "Playerbots re-leveled " + names);
 
@@ -757,6 +796,7 @@ namespace PBDSim
                         run.members.erase(std::remove(run.members.begin(), run.members.end(), r->guid),
                             run.members.end());
                         BotActivity::Release(r->guid.GetCounter());
+                        ReleaseLevelRerolls(r->guid);
                     }
                     Note(run, "Dropped, under the raid's level now: " + dropped);
                     continue;
@@ -787,14 +827,19 @@ namespace PBDSim
             run.stateMs += diff;
             run.totalMs += diff;
 
-            // Before TrackLeader, which may return early: keep playerbots from pulling members out
-            // of the group in every phase the group exists (see HoldRandomBotUpdates).
+            // Before TrackLeader, which may return early: in every phase, keep playerbots from
+            // re-leveling members (HoldLevelRerolls) or pulling them out of the group
+            // (HoldRandomBotUpdates).
             run.guardMs += diff;
             if (run.guardMs >= GuardIntervalMs)
             {
                 run.guardMs = 0;
-                if (run.mode == RUN_MODE_REAL && run.state != RUN_RETURNING)
-                    HoldRandomBotUpdates(run);
+                if (run.state != RUN_RETURNING)
+                {
+                    HoldLevelRerolls(run);
+                    if (run.mode == RUN_MODE_REAL)
+                        HoldRandomBotUpdates(run);
+                }
             }
 
             Player* leader = ObjectAccessor::FindPlayer(run.leaderGuid);

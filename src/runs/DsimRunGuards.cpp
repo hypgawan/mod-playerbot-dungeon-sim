@@ -23,6 +23,7 @@
 #include <cstddef>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace PBDSim
@@ -36,6 +37,30 @@ namespace PBDSim
         constexpr std::size_t MaxQueuedRerolls = 512;
         std::mutex g_rerollMutex;
         std::vector<LevelReroll> g_rerolls;   // guarded by g_rerollMutex
+
+        // A run bot kept out of playerbots' re-leveling. The flags say which lists this module added
+        // the name to, so a name already listed in playerbots.conf stays there.
+        struct LevelHold
+        {
+            std::string name;
+            bool inBrackets = false;
+            bool inReset = false;
+        };
+        std::unordered_map<ObjectGuid, LevelHold> g_levelHolds;
+
+        void AddName(std::vector<std::string>& names, std::string const& name, bool& added)
+        {
+            if (std::find(names.begin(), names.end(), name) != names.end())
+                return;
+            names.push_back(name);
+            added = true;
+        }
+
+        void RemoveName(std::vector<std::string>& names, std::string const& name, bool added)
+        {
+            if (added)
+                names.erase(std::remove(names.begin(), names.end(), name), names.end());
+        }
 
         constexpr uint32 SpellSpiritOfRedemption = 27827;   // must come off before a resurrection
 
@@ -127,6 +152,31 @@ namespace PBDSim
             if (ai && ai->GetAiObjectContext())
                 ai->GetAiObjectContext()->GetValue<bool>("random bot update")->Set(false);
         }
+    }
+
+    void HoldLevelRerolls(Run const& run)
+    {
+        for (ObjectGuid const& g : run.members)
+        {
+            Player* m = ObjectAccessor::FindPlayer(g);
+            if (!m || IsHumanPlayer(m))
+                continue;
+            LevelHold& hold = g_levelHolds[g];
+            hold.name = m->GetName();
+            AddName(sPlayerbotAIConfig.LevelBracketsExcludeNames, hold.name, hold.inBrackets);
+            AddName(sPlayerbotAIConfig.ResetBotLevelExcludeNames, hold.name, hold.inReset);
+        }
+    }
+
+    void ReleaseLevelRerolls(ObjectGuid guid)
+    {
+        auto const it = g_levelHolds.find(guid);
+        if (it == g_levelHolds.end())
+            return;
+        LevelHold const& hold = it->second;
+        RemoveName(sPlayerbotAIConfig.LevelBracketsExcludeNames, hold.name, hold.inBrackets);
+        RemoveName(sPlayerbotAIConfig.ResetBotLevelExcludeNames, hold.name, hold.inReset);
+        g_levelHolds.erase(it);
     }
 
     void KeepRunTankDruidBear(Player* p)

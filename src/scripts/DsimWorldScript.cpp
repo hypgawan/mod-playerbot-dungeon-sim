@@ -21,15 +21,20 @@ class PlayerbotDungeonSimWorldScript : public WorldScript
 public:
     PlayerbotDungeonSimWorldScript() : WorldScript("PlayerbotDungeonSimWorldScript") {}
 
-    void OnAfterConfigLoad(bool /*reload*/) override
+    void OnAfterConfigLoad(bool reload) override
     {
         LoadConfig();
-        _startupMs = 0;
-        _formMs = 0;
+        // Only at server start: on `.reload config` the startup delay would freeze the runs in flight.
+        if (!reload)
+        {
+            _started = false;
+            _startupMs = 0;
+            _formMs = 0;
+        }
         if (Cfg().Enable)
             LOG_INFO("module", "[DungeonSim] Autonomous mode enabled (handoff to mod-dungeon-clear). "
                 "Requires DungeonClear.AllowAutonomousBotRuns = 1.");
-        WarnLevelBrackets();
+        LogLevelRerollSettings();
     }
 
     void OnUpdate(uint32 diff) override
@@ -45,9 +50,10 @@ public:
             return;
         }
 
-        if (_startupMs < Cfg().StartupDelaySeconds * IN_MILLISECONDS)
+        if (!_started)
         {
             _startupMs += diff;
+            _started = _startupMs >= Cfg().StartupDelaySeconds * IN_MILLISECONDS;
             return;
         }
 
@@ -63,16 +69,14 @@ public:
 
 private:
     // Read from the raw config: on the first load playerbots has not parsed its own settings yet.
-    static void WarnLevelBrackets()
+    static void LogLevelRerollSettings()
     {
         if (!Cfg().Enable)
             return;
         for (char const* key : { "Playerbots.LevelBrackets.Enabled", "Playerbots.ResetBotLevel.Enabled" })
             if (sConfigMgr->GetOption<bool>(key, false, false))
-                LOG_WARN("module", "[DungeonSim] {} = 1: playerbots re-levels random bots (new gear and spec) even "
-                    "in the middle of a dungeon run. A run left under the dungeon's level, or without a tank or a "
-                    "healer, is ended (\"Aborted: playerbots re-...\"). Set it to 0, or see the README (Safety).",
-                    key);
+                LOG_INFO("module", "[DungeonSim] {} = 1: playerbots re-levels random bots. This option "
+                    "leaves the bots of a run alone until the run ends.", key);
     }
 
     // Loads the open missions once, then pays the finished ones every second.
@@ -143,6 +147,7 @@ private:
         }
     }
 
+    bool _started = false;   // the startup delay is over
     uint32 _startupMs = 0;
     uint32 _formMs = 0;
     uint32 _missionMs = 0;

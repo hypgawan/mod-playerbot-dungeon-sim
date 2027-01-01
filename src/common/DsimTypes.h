@@ -98,6 +98,7 @@ namespace PBDSim
         uint32 anchorMap = 0;
         bool anchorSet = false;
         uint32 leaderGoneMs = 0;      // how long the leader has been missing from the world
+        uint32 membersLostMs = 0;     // how long too few members have been online
         uint32 leaderLastMap = 0;     // where the leader was last seen in the world
         bool leaderLastDead = false;
         uint64 progressMs = 0;        // time since the clear started or the last progress (boss, objective, leader moved)
