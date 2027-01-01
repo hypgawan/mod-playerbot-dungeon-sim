@@ -1,8 +1,10 @@
--- Guild Bot Missions 2.0
--- Left: dungeon picker + estimated party. Right: running missions. Bottom: launch + guild stats.
+-- Guild Bot Missions 2.1
+-- Left: dungeon picker + the five party slots. Right: "Compose" tab (guild bots, saved rosters) and
+-- "Missions" tab (running missions). Bottom: launch + guild stats.
 -- Talks to mod-playerbot-dungeon-sim through `.dngsim mission roster|status|send` and the GBM|
--- system messages. It needs NOTHING beyond the stock server: the dungeon list is built in, and
--- anything the server does not send (e.g. a mission's total duration) is derived here.
+-- system messages (protocol: the module's README, "Addon protocol"). The dungeon list is built in.
+-- Empty slots = the server picks the party; five filled slots = `.dngsim mission send <id> <names>`.
+-- Rosters (named parties per dungeon) are saved client-side in GuildBotMissionsDB, per realm/guild.
 
 local TEX   = "Interface\\AddOns\\GuildBotMissions\\textures\\"
 local WHITE = "Interface\\Buttons\\WHITE8X8"
@@ -22,6 +24,17 @@ local STRINGS = {
         guildBots = "Bots de la guilde : %d", onMission = "En mission : %d",
         info = "Les bots sont envoyés automatiquement et gèrent le donjon de façon autonome.",
         eta = "~ %d min", etaShort = "< 1 min", dispatched = "%d bots envoyés : %s.",
+        party = "Groupe", autoFill = "Auto", clear = "Vider", compose = "Composer", missionsTab = "Missions (%d)",
+        emptySlot = "- libre -", rosters = "Rosters enregistrés (%s)", noRoster = "Aucun roster pour ce donjon.",
+        noGuild = "Rosters indisponibles : pas de guilde.", rosterName = "Nom du roster", save = "Enregistrer",
+        load = "Charger", sendRoster = "Envoyer", botsHeader = "Bots de la guilde (niveau %d-%d)",
+        noBots = "Aucun bot de la guilde dans cette tranche.", stReady = "Prêt", stBusy = "Occupé", stPicked = "Choisi",
+        rsOffline = "absent", rsBusy = "occupé", rsLevel = "niveau %d", rsRole = "rôle : %s",
+        rosterOk = "%d/5 prêts", autoReady = "Aucun bot choisi : le serveur choisira 1 tank, 1 healer et 3 DPS.",
+        partial = "Choisissez 5 bots (%d/5), ou videz le groupe pour un choix automatique.",
+        invalid = "%s : %s. Remplacez-le ou videz son emplacement.", roleFull = "Les emplacements %s sont pris : cliquez un emplacement pour le libérer.",
+        saved = "Roster « %s » enregistré.", saveNeed5 = "Remplissez les 5 emplacements avant d'enregistrer.",
+        deleted = "Roster « %s » supprimé.", manualReady = "Groupe choisi prêt pour %s.",
     },
     enUS = {
         title = "Guild Bot Missions", mission = "Mission", available = "Available dungeons",
@@ -35,6 +48,17 @@ local STRINGS = {
         guildBots = "Guild bots: %d", onMission = "On a mission: %d",
         info = "Bots are sent automatically and run the dungeon on their own.",
         eta = "~ %d min", etaShort = "< 1 min", dispatched = "%d bots sent: %s.",
+        party = "Party", autoFill = "Auto", clear = "Clear", compose = "Compose", missionsTab = "Missions (%d)",
+        emptySlot = "- empty -", rosters = "Saved rosters (%s)", noRoster = "No roster for this dungeon.",
+        noGuild = "Rosters unavailable: not in a guild.", rosterName = "Roster name", save = "Save",
+        load = "Load", sendRoster = "Send", botsHeader = "Guild bots (level %d-%d)",
+        noBots = "No guild bot in this level range.", stReady = "Ready", stBusy = "Busy", stPicked = "Picked",
+        rsOffline = "away", rsBusy = "busy", rsLevel = "level %d", rsRole = "role: %s",
+        rosterOk = "%d/5 ready", autoReady = "No bot picked: the server will choose 1 tank, 1 healer and 3 DPS.",
+        partial = "Pick 5 bots (%d/5), or clear the party to let the server choose.",
+        invalid = "%s: %s. Replace it or clear its slot.", roleFull = "The %s slots are taken: click a slot to free it.",
+        saved = "Roster \"%s\" saved.", saveNeed5 = "Fill the 5 slots before saving.",
+        deleted = "Roster \"%s\" deleted.", manualReady = "Picked party ready for %s.",
     },
 }
 local L = STRINGS[GetLocale and GetLocale() or "enUS"] or STRINGS.enUS
@@ -86,6 +110,21 @@ local function Scroll(name, parent, x, y, w, h)
     return sf, content
 end
 
+local function SmallButton(parent, w, h, label)
+    local b = CreateFrame("Button", nil, parent)
+    b:SetSize(w, h)
+    Skin(b, { 0.10, 0.09, 0.08, 1 }, EDGE_GOLD)
+    b.text = Text(b, 11, GOLD, "CENTER")
+    b.text:SetPoint("CENTER", 0, 0)
+    b.text:SetText(label)
+    b.Restyle = function(self)
+        if self.active then self:SetBackdropColor(0.36, 0.27, 0.05, 0.95) else self:SetBackdropColor(0.10, 0.09, 0.08, 1) end
+    end
+    b:SetScript("OnEnter", function(self) self:SetBackdropColor(0.22, 0.17, 0.06, 1) end)
+    b:SetScript("OnLeave", function(self) self:Restyle() end)
+    return b
+end
+
 local function Split(msg)
     local out, pos = {}, 1
     while true do
@@ -118,7 +157,7 @@ local dungeons = {
     {25, "Stratholme", 58, 60},
 }
 local selectedId = 25
-local roster = nil        -- nil = not received yet; else { {name, level, role, ready}, ... }
+local roster = nil        -- nil = not received yet; else { {name, level, role, ready, classId}, ... }
 local missions = {}       -- { {id, name, dungeonId, total, remaining, rewarded, members, at} }
 -- The server sends only the time LEFT, not the total. The first time a mission is seen
 -- its remaining time is taken as the total (right after a dispatch that is the full
@@ -132,6 +171,26 @@ local function Totals()
     return localTotals
 end
 local stickyMessage = nil -- last dispatch result / error; cleared by the next selection or refresh
+
+-- Party slots, in the order `.dngsim mission send` documents: tank, healer, 3 DPS. A slot holds a
+-- bot name or nil. All empty = the server picks; all five filled and valid = the player's pick.
+local SLOT_ROLES = { "tank", "healer", "dps", "dps", "dps" }
+local ROLE_ORDER = { tank = 1, healer = 2, dps = 3 }
+local slots = {}
+local UpdateAll           -- set in the logic section; every view refresh goes through it
+
+local CLASS_TOKENS = { [1] = "WARRIOR", [2] = "PALADIN", [3] = "HUNTER", [4] = "ROGUE", [5] = "PRIEST",
+    [6] = "DEATHKNIGHT", [7] = "SHAMAN", [8] = "MAGE", [9] = "WARLOCK", [11] = "DRUID" }
+local function ClassColor(classId)
+    local token = classId and CLASS_TOKENS[classId]
+    local c = token and RAID_CLASS_COLORS and RAID_CLASS_COLORS[token]
+    if c then return c.r, c.g, c.b end
+    return 0.92, 0.92, 0.92
+end
+local function RoleLabel(role)
+    if role == "tank" then return L.tank elseif role == "healer" then return L.healer end
+    return L.dps
+end
 
 local function FindDungeon(id)
     for _, d in ipairs(dungeons) do
@@ -182,8 +241,8 @@ local lhText = Text(listHeader, 13, GOLD)
 lhText:SetPoint("LEFT", 12, 0)
 lhText:SetText(L.available)
 
-local listPanel = Panel(GBM, LEFT_X, -132, LEFT_W, 244)
-local _, dungeonContent = Scroll("GuildBotMissionsDungeonScroll", listPanel, 4, -4, 284, 236)
+local listPanel = Panel(GBM, LEFT_X, -132, LEFT_W, 180)
+local _, dungeonContent = Scroll("GuildBotMissionsDungeonScroll", listPanel, 4, -4, 284, 172)
 
 local dungeonRows = {}
 local function RefreshDungeonRows()
@@ -221,27 +280,41 @@ local function RefreshDungeonRows()
     dungeonContent:SetHeight(math.max(1, #dungeons * 32))
 end
 
--- Estimated party box
-local prep = Panel(GBM, LEFT_X, -384, LEFT_W, 112)
-local prepTitle = Text(prep, 14, GOLD)
-prepTitle:SetPoint("TOPLEFT", 12, -8)
-prepTitle:SetText(L.prep)
-local roleSlots = {}
-local roleDefs = { { "role_tank", L.tank, 1 }, { "role_healer", L.healer, 1 }, { "role_dps", L.dps, 3 } }
-for i, def in ipairs(roleDefs) do
-    local x = 14 + (i - 1) * 100
-    local icon = Icon(prep, def[1], 26)
-    icon:SetPoint("TOPLEFT", x, -32)
-    local label = Text(prep, 13, { 1, 1, 1 })
-    label:SetPoint("LEFT", icon, "RIGHT", 6, 0)
-    label:SetText(def[2])
-    local count = Text(prep, 14, { 0.7, 0.7, 0.7 }, "LEFT")
-    count:SetPoint("TOPLEFT", icon, "BOTTOMLEFT", 2, -4)
-    count:SetWidth(80)
-    roleSlots[i] = { count = count, required = def[3] }
+-- Party box: five slots (tank, healer, 3 DPS). Click a slot to free it.
+local partyPanel = Panel(GBM, LEFT_X, -320, LEFT_W, 176)
+local partyTitle = Text(partyPanel, 14, GOLD)
+partyTitle:SetPoint("TOPLEFT", 12, -8)
+partyTitle:SetText(L.party)
+local autoBtn = SmallButton(partyPanel, 64, 20, L.autoFill)
+autoBtn:SetPoint("TOPRIGHT", -78, -5)
+local clearBtn = SmallButton(partyPanel, 64, 20, L.clear)
+clearBtn:SetPoint("TOPRIGHT", -8, -5)
+local slotRows = {}
+for i, role in ipairs(SLOT_ROLES) do
+    local row = CreateFrame("Button", nil, partyPanel)
+    row:SetSize(LEFT_W - 24, 22)
+    row:SetPoint("TOPLEFT", 12, -30 - (i - 1) * 24)
+    Skin(row, { 0.10, 0.09, 0.08, 1 }, EDGE)
+    row.icon = Icon(row, "role_" .. role, 16)
+    row.icon:SetPoint("LEFT", 4, 0)
+    row.name = Text(row, 12, { 1, 1, 1 })
+    row.name:SetPoint("LEFT", 26, 0)
+    row.name:SetWidth(150)
+    row.note = Text(row, 11, { 0.7, 0.7, 0.7 }, "RIGHT")
+    row.note:SetPoint("RIGHT", -6, 0)
+    row.note:SetWidth(120)
+    row.hl = row:CreateTexture(nil, "HIGHLIGHT")
+    row.hl:SetAllPoints(row)
+    row.hl:SetTexture(1, 1, 1, 0.07)
+    row:SetScript("OnClick", function()
+        slots[i] = nil
+        stickyMessage = nil
+        UpdateAll()
+    end)
+    slotRows[i] = row
 end
-local prepNote = Text(prep, 11, { 0.65, 0.65, 0.65 }, "CENTER")
-prepNote:SetPoint("BOTTOM", 0, 8)
+local prepNote = Text(partyPanel, 11, { 0.65, 0.65, 0.65 }, "CENTER")
+prepNote:SetPoint("BOTTOM", 0, 6)
 prepNote:SetWidth(LEFT_W - 20)
 prepNote:SetText(L.group)
 
@@ -249,7 +322,7 @@ prepNote:SetText(L.group)
 local infoBox = Panel(GBM, LEFT_X, -504, LEFT_W, 50)
 local infoIcon = Icon(infoBox, "icon_warn", 28)
 infoIcon:SetPoint("LEFT", 10, 0)
-local infoText = Text(infoBox, 12, { 0.9, 0.9, 0.9 })
+local infoText = Text(infoBox, 11, { 0.9, 0.9, 0.9 })
 infoText:SetPoint("LEFT", 48, 0)
 infoText:SetWidth(LEFT_W - 60)
 infoText:SetText(L.auto)
@@ -259,9 +332,10 @@ local RIGHT_X, RIGHT_W = 348, 536
 local missionsHeader = Panel(GBM, RIGHT_X, -64, RIGHT_W, 40)
 local mIcon = Icon(missionsHeader, "icon_bots", 24)
 mIcon:SetPoint("LEFT", 12, 0)
-local mText = Text(missionsHeader, 16, GOLD)
-mText:SetPoint("LEFT", 46, 0)
-mText:SetText(L.missions)
+local tabCompose = SmallButton(missionsHeader, 120, 26, L.compose)
+tabCompose:SetPoint("LEFT", 46, 0)
+local tabMissions = SmallButton(missionsHeader, 130, 26, string.format(L.missionsTab, 0))
+tabMissions:SetPoint("LEFT", 174, 0)
 
 local refreshBtn = CreateFrame("Button", "GuildBotMissionsRefreshButton", missionsHeader)
 refreshBtn:SetSize(120, 28)
@@ -280,6 +354,33 @@ local _, missionContent = Scroll("GuildBotMissionsMissionScroll", missionsPanel,
 local emptyText = Text(missionsPanel, 13, { 0.6, 0.6, 0.6 }, "CENTER")
 emptyText:SetPoint("CENTER", 0, 0)
 emptyText:SetText(L.none)
+
+-- Compose tab: saved rosters of the selected dungeon, then the guild bots in its level range.
+local composePanel = Panel(GBM, RIGHT_X, -108, RIGHT_W, 446)
+local rosterTitle = Text(composePanel, 13, GOLD)
+rosterTitle:SetPoint("TOPLEFT", 12, -8)
+local _, rosterContent = Scroll("GuildBotMissionsRosterScroll", composePanel, 6, -28, 496, 104)
+local rosterEmpty = Text(composePanel, 12, { 0.6, 0.6, 0.6 }, "CENTER")
+rosterEmpty:SetPoint("TOP", 0, -70)
+local nameBox = CreateFrame("EditBox", "GuildBotMissionsRosterName", composePanel, "InputBoxTemplate")
+nameBox:SetSize(300, 22)
+nameBox:SetPoint("TOPLEFT", 20, -142)
+nameBox:SetAutoFocus(false)
+nameBox:SetMaxLetters(40)
+local nameHint = Text(nameBox, 11, { 0.5, 0.5, 0.5 })
+nameHint:SetPoint("LEFT", 2, 0)
+nameHint:SetText(L.rosterName)
+nameBox:SetScript("OnTextChanged", function(self)
+    if self:GetText() == "" then nameHint:Show() else nameHint:Hide() end
+end)
+nameBox:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+local saveBtn = SmallButton(composePanel, 120, 22, L.save)
+saveBtn:SetPoint("TOPLEFT", 334, -142)
+local botsTitle = Text(composePanel, 13, GOLD)
+botsTitle:SetPoint("TOPLEFT", 12, -176)
+local _, botContent = Scroll("GuildBotMissionsBotScroll", composePanel, 6, -196, 496, 244)
+local botsEmpty = Text(composePanel, 12, { 0.6, 0.6, 0.6 }, "CENTER")
+botsEmpty:SetPoint("TOP", 0, -300)
 
 local cards = {}
 local function MakeCard(i)
@@ -333,6 +434,7 @@ local function Remaining(m)
 end
 
 local function UpdateMissionCards()
+    tabMissions.text:SetText(string.format(L.missionsTab, #missions))
     if #missions == 0 then emptyText:Show() else emptyText:Hide() end
     for i, m in ipairs(missions) do
         local c = cards[i] or MakeCard(i)
@@ -436,12 +538,83 @@ local function RequestRefresh()
     RequestStatus()
 end
 
--- Counts only the bots the server will actually accept for the SELECTED dungeon: idle
+local function FindBot(name)
+    for _, b in ipairs(roster or {}) do
+        if b.name == name then return b end
+    end
+end
+
+local function SlotOf(name)
+    for i = 1, #SLOT_ROLES do
+        if slots[i] == name then return i end
+    end
+end
+
+-- Why the bot in slot `i` cannot go (nil = it can). Same rules as the server: online guild bot,
+-- idle, inside the dungeon's level range, and of the slot's role.
+local function SlotProblem(i, d)
+    local name = slots[i]
+    if not name or not roster or not d then return nil end
+    local b = FindBot(name)
+    if not b then return L.rsOffline end
+    if not b.ready then return L.rsBusy end
+    if b.level < d[3] or b.level > d[4] then return string.format(L.rsLevel, b.level) end
+    if b.role ~= SLOT_ROLES[i] then return string.format(L.rsRole, RoleLabel(b.role)) end
+    return nil
+end
+
+-- The guild bots inside the dungeon's level range: idle first, then by role, level, name.
+local function BotsForDungeon(d)
+    local list = {}
+    for _, b in ipairs(roster or {}) do
+        if b.level >= d[3] and b.level <= d[4] then list[#list + 1] = b end
+    end
+    table.sort(list, function(a, b)
+        if a.ready ~= b.ready then return a.ready end
+        local ra, rb = ROLE_ORDER[a.role] or 4, ROLE_ORDER[b.role] or 4
+        if ra ~= rb then return ra < rb end
+        if a.level ~= b.level then return a.level > b.level end
+        return a.name < b.name
+    end)
+    return list
+end
+
+local function PaintSlots(d)
+    for i, row in ipairs(slotRows) do
+        local name = slots[i]
+        if name then
+            local b = FindBot(name)
+            row.name:SetText(name)
+            row.name:SetTextColor(ClassColor(b and b.classId))
+            local problem = SlotProblem(i, d)
+            if problem then
+                row.note:SetText(problem)
+                row.note:SetTextColor(1, 0.45, 0.35)
+                row:SetBackdropBorderColor(0.8, 0.25, 0.2, 1)
+            else
+                row.note:SetText(b and tostring(b.level) or "")
+                row.note:SetTextColor(0.7, 0.7, 0.7)
+                row:SetBackdropBorderColor(EDGE[1], EDGE[2], EDGE[3], 1)
+            end
+        else
+            row.name:SetText(L.emptySlot)
+            row.name:SetTextColor(0.5, 0.5, 0.5)
+            row.note:SetText("")
+            row:SetBackdropBorderColor(EDGE[1], EDGE[2], EDGE[3], 1)
+        end
+    end
+end
+
+-- "auto" (no slot filled, the server picks), "manual" (five valid slots) or nil (cannot launch).
+local launchMode = nil
+
+-- Auto mode counts only the bots the server will actually accept for the SELECTED dungeon: idle
 -- ones whose level is inside its range (StartGuildMission applies the same rule).
 local function UpdateReadiness()
     local d = FindDungeon(selectedId)
+    launchMode = nil
+    PaintSlots(d)
     if not roster or not d then
-        for _, slot in ipairs(roleSlots) do slot.count:SetText("-") end
         botsText:SetText(string.format(L.guildBots, 0))
         busyText:SetText(string.format(L.onMission, 0))
         if not stickyMessage then SetInfo(L.reading, 0.7, 0.7, 0.7) end
@@ -459,22 +632,332 @@ local function UpdateReadiness()
         elseif b.role == "healer" then n[2] = n[2] + 1
         else n[3] = n[3] + 1 end
     end
-    local ok = true
-    for i, slot in ipairs(roleSlots) do
-        local good = n[i] >= slot.required
-        if not good then ok = false end
-        slot.count:SetText(n[i] .. " / " .. slot.required)
-        if good then slot.count:SetTextColor(0.45, 1, 0.45) else slot.count:SetTextColor(1, 0.45, 0.35) end
-    end
+    -- The server's own pick takes a tank, a healer, then ANY three other idle bots in range.
+    local autoOk = n[1] >= 1 and n[2] >= 1 and n[1] + n[2] + n[3] >= 5
     prepNote:SetText(outOfRange > 0 and string.format(L.outOfRange, outOfRange) or L.group)
     botsText:SetText(string.format(L.guildBots, #roster))
     busyText:SetText(string.format(L.onMission, busy))
-    if not stickyMessage then
-        if ok then SetInfo(string.format(L.ready, d[2]), 0.45, 1, 0.45)
-        else SetInfo(string.format(L.missing, d[3], d[4]), 1, 0.7, 0.3) end
+
+    local filled, problem = 0, nil
+    for i = 1, #SLOT_ROLES do
+        if slots[i] then
+            filled = filled + 1
+            local p = SlotProblem(i, d)
+            if p and not problem then problem = string.format(L.invalid, slots[i], p) end
+        end
     end
-    SetLaunchEnabled(ok)
+    local msg, r, g, b
+    if filled == 0 then
+        if autoOk then
+            launchMode = "auto"
+            msg, r, g, b = L.autoReady, 0.45, 1, 0.45
+        else
+            msg, r, g, b = string.format(L.missing, d[3], d[4]), 1, 0.7, 0.3
+        end
+    elseif problem then
+        msg, r, g, b = problem, 1, 0.45, 0.35
+    elseif filled < #SLOT_ROLES then
+        msg, r, g, b = string.format(L.partial, filled), 1, 0.82, 0.4
+    else
+        launchMode = "manual"
+        msg, r, g, b = string.format(L.manualReady, d[2]), 0.45, 1, 0.45
+    end
+    if not stickyMessage then SetInfo(msg, r, g, b) end
+    SetLaunchEnabled(launchMode ~= nil)
 end
+
+---------------------------------------------------------------------------- compose tab
+local function Sticky(text, r, g, b)
+    stickyMessage = text
+    SetInfo(text, r, g, b)
+end
+
+local function TogglePick(b)
+    stickyMessage = nil
+    local at = SlotOf(b.name)
+    if at then
+        slots[at] = nil
+    elseif b.ready then
+        local placed = false
+        for i, role in ipairs(SLOT_ROLES) do
+            if role == b.role and not slots[i] then
+                slots[i] = b.name
+                placed = true
+                break
+            end
+        end
+        if not placed then
+            UpdateAll()
+            Sticky(string.format(L.roleFull, RoleLabel(b.role)), 1, 0.7, 0.3)
+            return
+        end
+    end
+    UpdateAll()
+end
+
+-- Fills the empty (or no longer valid) slots with idle bots of the right role, highest level first.
+local function AutoFill()
+    local d = FindDungeon(selectedId)
+    if not roster or not d then return end
+    stickyMessage = nil
+    local pool = BotsForDungeon(d)
+    for i, role in ipairs(SLOT_ROLES) do
+        if not slots[i] or SlotProblem(i, d) then
+            slots[i] = nil
+            for _, b in ipairs(pool) do
+                if b.ready and b.role == role and not SlotOf(b.name) then
+                    slots[i] = b.name
+                    break
+                end
+            end
+        end
+    end
+    UpdateAll()
+end
+
+-- Saved rosters, shared by the player's characters of one guild on one realm.
+local function GuildKey()
+    local guild = GetGuildInfo("player")
+    if not guild or guild == "" then return nil end
+    return (GetRealmName() or "?") .. "/" .. guild
+end
+
+local function RosterList()
+    local key = GuildKey()
+    if not key or not GuildBotMissionsDB then return nil end
+    GuildBotMissionsDB.rosters = GuildBotMissionsDB.rosters or {}
+    GuildBotMissionsDB.rosters[key] = GuildBotMissionsDB.rosters[key] or {}
+    return GuildBotMissionsDB.rosters[key]
+end
+
+local function DungeonRosters()
+    local out = {}
+    for _, r in ipairs(RosterList() or {}) do
+        if r.dungeonId == selectedId then out[#out + 1] = r end
+    end
+    table.sort(out, function(a, b) return a.name < b.name end)
+    return out
+end
+
+local function SaveRoster()
+    local list = RosterList()
+    if not list then Sticky(L.noGuild, 1, 0.4, 0.4) return end
+    for i = 1, #SLOT_ROLES do
+        if not slots[i] then Sticky(L.saveNeed5, 1, 0.7, 0.3) return end
+    end
+    local name = strtrim(nameBox:GetText() or "")
+    if name == "" then
+        name = FindDungeon(selectedId)[2] .. " " .. (#DungeonRosters() + 1)
+    end
+    local entry
+    for _, r in ipairs(list) do
+        if r.dungeonId == selectedId and r.name == name then entry = r end
+    end
+    if not entry then
+        entry = { name = name, dungeonId = selectedId }
+        list[#list + 1] = entry
+    end
+    entry.bots = { slots[1], slots[2], slots[3], slots[4], slots[5] }
+    nameBox:SetText("")
+    nameBox:ClearFocus()
+    UpdateAll()
+    Sticky(string.format(L.saved, name), 0.45, 1, 0.45)
+end
+
+local function LoadRoster(r)
+    for i = 1, #SLOT_ROLES do slots[i] = r.bots and r.bots[i] or nil end
+    nameBox:SetText(r.name or "")
+    stickyMessage = nil
+    UpdateAll()
+end
+
+local function Launch()
+    if launchMode == "manual" then
+        SendChatMessage(".dngsim mission send " .. selectedId .. " " .. table.concat(slots, " ", 1, #SLOT_ROLES), "SAY")
+    elseif launchMode == "auto" then
+        SendChatMessage(".dngsim mission send " .. selectedId, "SAY")
+    else
+        return
+    end
+    SetLaunchEnabled(false)
+end
+
+local function DeleteRoster(r)
+    local list = RosterList()
+    if not list then return end
+    for i, x in ipairs(list) do
+        if x == r then table.remove(list, i) break end
+    end
+    UpdateAll()
+    Sticky(string.format(L.deleted, r.name or "?"), 0.8, 0.8, 0.8)
+end
+
+local rosterRows = {}
+local function RosterRow(i)
+    local row = CreateFrame("Frame", nil, rosterContent)
+    row:SetSize(490, 24)
+    row:SetPoint("TOPLEFT", 0, -(i - 1) * 26)
+    Skin(row, { 0.10, 0.09, 0.08, 1 }, EDGE)
+    row.name = Text(row, 12, { 1, 1, 1 })
+    row.name:SetPoint("LEFT", 8, 0)
+    row.name:SetWidth(200)
+    row.state = Text(row, 11, { 0.7, 0.7, 0.7 })
+    row.state:SetPoint("LEFT", 214, 0)
+    row.state:SetWidth(100)
+    row.load = SmallButton(row, 64, 18, L.load)
+    row.load:SetPoint("RIGHT", -104, 0)
+    row.send = SmallButton(row, 70, 18, L.sendRoster)
+    row.send:SetPoint("RIGHT", -28, 0)
+    row.del = SmallButton(row, 20, 18, "x")
+    row.del:SetPoint("RIGHT", -4, 0)
+    row.load:SetScript("OnClick", function() LoadRoster(row.roster) end)
+    row.send:SetScript("OnClick", function()
+        LoadRoster(row.roster)
+        Launch()   -- only when the five bots are valid; otherwise the slots show what is wrong
+    end)
+    row.del:SetScript("OnClick", function() DeleteRoster(row.roster) end)
+    rosterRows[i] = row
+    return row
+end
+
+local function RefreshRosterRows()
+    local d = FindDungeon(selectedId)
+    rosterTitle:SetText(string.format(L.rosters, d and d[2] or "?"))
+    local list = RosterList()
+    local shown = list and DungeonRosters() or {}
+    for i, r in ipairs(shown) do
+        local row = rosterRows[i] or RosterRow(i)
+        row.roster = r
+        row.name:SetText(r.name)
+        local ready = 0
+        for k = 1, #SLOT_ROLES do
+            local b = r.bots and r.bots[k] and FindBot(r.bots[k])
+            if b and b.ready and d and b.level >= d[3] and b.level <= d[4] and b.role == SLOT_ROLES[k] then
+                ready = ready + 1
+            end
+        end
+        row.state:SetText(roster and string.format(L.rosterOk, ready) or "")
+        if ready == #SLOT_ROLES then row.state:SetTextColor(0.45, 1, 0.45) else row.state:SetTextColor(1, 0.6, 0.35) end
+        row:Show()
+    end
+    for i = #shown + 1, #rosterRows do rosterRows[i]:Hide() end
+    rosterContent:SetHeight(math.max(1, #shown * 26))
+    if not list then
+        rosterEmpty:SetText(L.noGuild)
+        rosterEmpty:Show()
+    elseif #shown == 0 then
+        rosterEmpty:SetText(L.noRoster)
+        rosterEmpty:Show()
+    else
+        rosterEmpty:Hide()
+    end
+end
+
+local botRows = {}
+local function BotRow(i)
+    local row = CreateFrame("Button", nil, botContent)
+    row:SetSize(490, 22)
+    row:SetPoint("TOPLEFT", 0, -(i - 1) * 24)
+    Skin(row, { 0.10, 0.09, 0.08, 1 }, EDGE)
+    row.icon = row:CreateTexture(nil, "ARTWORK")
+    row.icon:SetSize(16, 16)
+    row.icon:SetPoint("LEFT", 6, 0)
+    row.name = Text(row, 12, { 1, 1, 1 })
+    row.name:SetPoint("LEFT", 30, 0)
+    row.name:SetWidth(180)
+    row.level = Text(row, 12, { 0.85, 0.85, 0.85 })
+    row.level:SetPoint("LEFT", 220, 0)
+    row.level:SetWidth(50)
+    row.state = Text(row, 11, { 0.7, 0.7, 0.7 }, "RIGHT")
+    row.state:SetPoint("RIGHT", -8, 0)
+    row.state:SetWidth(120)
+    row.hl = row:CreateTexture(nil, "HIGHLIGHT")
+    row.hl:SetAllPoints(row)
+    row.hl:SetTexture(1, 1, 1, 0.07)
+    row:SetScript("OnClick", function() if row.bot then TogglePick(row.bot) end end)
+    botRows[i] = row
+    return row
+end
+
+local function RefreshBotRows()
+    local d = FindDungeon(selectedId)
+    if not d then return end
+    botsTitle:SetText(string.format(L.botsHeader, d[3], d[4]))
+    local list = roster and BotsForDungeon(d) or {}
+    for i, b in ipairs(list) do
+        local row = botRows[i] or BotRow(i)
+        row.bot = b
+        row.icon:SetTexture(TEX .. "role_" .. (ROLE_ORDER[b.role] and b.role or "dps"))
+        row.name:SetText(b.name)
+        row.level:SetText(tostring(b.level))
+        local picked = SlotOf(b.name) ~= nil
+        if picked then
+            row.state:SetText(L.stPicked)
+            row.state:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
+            row:SetBackdropBorderColor(EDGE_GOLD[1], EDGE_GOLD[2], EDGE_GOLD[3], 1)
+        elseif b.ready then
+            row.state:SetText(L.stReady)
+            row.state:SetTextColor(0.45, 1, 0.45)
+            row:SetBackdropBorderColor(EDGE[1], EDGE[2], EDGE[3], 1)
+        else
+            row.state:SetText(L.stBusy)
+            row.state:SetTextColor(0.6, 0.6, 0.6)
+            row:SetBackdropBorderColor(EDGE[1], EDGE[2], EDGE[3], 1)
+        end
+        local r, g, bl = ClassColor(b.classId)
+        if b.ready or picked then
+            row.name:SetTextColor(r, g, bl)
+            row.icon:SetVertexColor(1, 1, 1)
+        else
+            row.name:SetTextColor(r * 0.5, g * 0.5, bl * 0.5)
+            row.icon:SetVertexColor(0.4, 0.4, 0.4)
+        end
+        row:Show()
+    end
+    for i = #list + 1, #botRows do botRows[i]:Hide() end
+    botContent:SetHeight(math.max(1, #list * 24))
+    if roster and #list == 0 then
+        botsEmpty:SetText(L.noBots)
+        botsEmpty:Show()
+    else
+        botsEmpty:Hide()
+    end
+end
+
+local activeTab = "compose"
+local function ShowTab(tab)
+    activeTab = tab
+    if tab == "compose" then
+        composePanel:Show()
+        missionsPanel:Hide()
+    else
+        composePanel:Hide()
+        missionsPanel:Show()
+    end
+    tabCompose.active = (tab == "compose")
+    tabMissions.active = (tab == "missions")
+    tabCompose:Restyle()
+    tabMissions:Restyle()
+end
+
+UpdateAll = function()
+    RefreshDungeonRows()
+    UpdateReadiness()
+    RefreshRosterRows()
+    RefreshBotRows()
+    UpdateMissionCards()
+end
+
+tabCompose:SetScript("OnClick", function() ShowTab("compose") end)
+tabMissions:SetScript("OnClick", function() ShowTab("missions") end)
+autoBtn:SetScript("OnClick", AutoFill)
+clearBtn:SetScript("OnClick", function()
+    for i = 1, #SLOT_ROLES do slots[i] = nil end
+    stickyMessage = nil
+    UpdateAll()
+end)
+saveBtn:SetScript("OnClick", SaveRoster)
+nameBox:SetScript("OnEnterPressed", SaveRoster)
 
 function GuildBotMissions_Select(id, skipRefresh)
     local d = FindDungeon(id) or dungeons[1]
@@ -482,19 +965,14 @@ function GuildBotMissions_Select(id, skipRefresh)
     selectedId = d[1]
     stickyMessage = nil
     if GuildBotMissionsDB then GuildBotMissionsDB.selectedId = selectedId end
-    RefreshDungeonRows()
-    UpdateReadiness()
-    UpdateMissionCards()
+    UpdateAll()
     if not skipRefresh then RequestRefresh() end   -- picking a dungeon refreshes the board by itself
 end
 
-launch:SetScript("OnClick", function()
-    SetLaunchEnabled(false)
-    SendChatMessage(".dngsim mission send " .. selectedId, "SAY")
-end)
+launch:SetScript("OnClick", Launch)
 refreshBtn:SetScript("OnClick", function()
     stickyMessage = nil
-    UpdateReadiness()
+    UpdateAll()
     RequestRefresh()
 end)
 
@@ -507,22 +985,30 @@ local function SystemFilter(_, _, message)
         roster = {}
     elseif kind == "ROSTER" then
         roster = roster or {}
-        table.insert(roster, { name = f[3], level = tonumber(f[4]) or 0, role = f[5], ready = (f[6] == "ready") })
+        -- GBM|ROSTER|name|level|role|ready|classId (classId: servers from 2027-01)
+        table.insert(roster, { name = f[3], level = tonumber(f[4]) or 0, role = f[5], ready = (f[6] == "ready"),
+            classId = tonumber(f[7]) })
     elseif kind == "ROSTER_END" then
         roster = roster or {}
-        UpdateReadiness()
+        UpdateAll()
     elseif kind == "MISSION_BEGIN" then
         missions = {}
     elseif kind == "MISSION" then
-        -- GBM|MISSION|id|name|secondsLeft|rewarded|members
+        -- GBM|MISSION|id|name|secondsLeft|rewarded|members|totalSeconds|dungeonId
         local remaining = tonumber(f[5]) or 0
         local totals = Totals()
-        local total = totals[f[3]]
-        if not total or remaining > total then
-            total = remaining
+        local total = tonumber(f[8])
+        if total and total > 0 then
             totals[f[3]] = total
+        else
+            -- Older servers send no total: the first time left seen stands in for it.
+            total = totals[f[3]]
+            if not total or remaining > total then
+                total = remaining
+                totals[f[3]] = total
+            end
         end
-        local d = FindDungeonByName(f[4])
+        local d = FindDungeon(tonumber(f[9])) or FindDungeonByName(f[4])
         table.insert(missions, {
             id = f[3], name = f[4], remaining = remaining, rewarded = tonumber(f[6]) or 0,
             members = tonumber(f[7]) or 5, total = total, dungeonId = d and d[1], at = GetTime(),
@@ -538,11 +1024,12 @@ local function SystemFilter(_, _, message)
     elseif kind == "DISPATCHED" then
         stickyMessage = string.format(L.dispatched, tonumber(f[6]) or 5, f[4] or "")
         SetInfo(stickyMessage, 0.45, 1, 0.45)
+        ShowTab("missions")
         RequestRefresh()
     elseif kind == "ERROR" then
         stickyMessage = f[3] or "Mission failed."
         SetInfo(stickyMessage, 1, 0.4, 0.4)
-        UpdateReadiness()
+        UpdateAll()
     end
     return true
 end
@@ -557,18 +1044,17 @@ GBM:SetScript("OnUpdate", function(_, elapsed)
         sinceTick = 0
         if #missions > 0 then UpdateMissionCards() end
     end
-    if sinceStatus >= 20 then   -- keep the mission list fresh while the window is open
+    if sinceStatus >= 20 then   -- keep missions and bot states fresh while the window is open
         sinceStatus = 0
-        RequestStatus()
+        RequestRefresh()
     end
 end)
 
 GBM:SetScript("OnShow", function()
     roster, missions, stickyMessage = nil, {}, nil
     sinceTick, sinceStatus = 0, 0
-    RefreshDungeonRows()
-    UpdateReadiness()
-    UpdateMissionCards()
+    ShowTab(activeTab)
+    UpdateAll()
     RequestRefresh()
 end)
 
@@ -583,9 +1069,8 @@ loader:SetScript("OnEvent", function(_, _, name)
     end
 end)
 
-RefreshDungeonRows()
-UpdateReadiness()
-UpdateMissionCards()
+ShowTab("compose")
+UpdateAll()
 
 SLASH_GUILDBOTMISSIONS1 = "/gbm"
 SLASH_GUILDBOTMISSIONS2 = "/botmissions"
