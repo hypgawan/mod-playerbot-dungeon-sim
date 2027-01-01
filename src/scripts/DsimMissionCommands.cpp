@@ -33,7 +33,7 @@ namespace PBDSim
         Player* owner = handler->GetPlayer();
         if (!owner || !owner->GetGuildId())
         {
-            handler->SendSysMessage("GBM|ERROR|You must be in a guild.");
+            handler->SendSysMessage(DsimMissionParty::ErrorLine(DsimMissionParty::MakeError("You must be in a guild.", "no_guild")));
             return true;
         }
         handler->SendSysMessage("GBM|ROSTER_BEGIN");
@@ -86,10 +86,10 @@ namespace PBDSim
     bool HandleMissionSend(ChatHandler* handler, uint32 dungeonId, Acore::ChatCommands::Tail names)
     {
         GuildMission mission;
-        std::string error;
+        DsimMissionParty::Error error;
         if (!StartGuildMission(handler->GetPlayer(), dungeonId, DsimMissionParty::SplitNames(names), mission, error))
         {
-            handler->PSendSysMessage("GBM|ERROR|{}", error);
+            handler->SendSysMessage(DsimMissionParty::ErrorLine(error));
             return true;
         }
         handler->PSendSysMessage("GBM|DISPATCHED|{}|{}|{}|{}", mission.id, mission.dungeonName,
@@ -134,7 +134,8 @@ namespace PBDSim
         uint64 id = 0;
         if (!owner || !idArg || !DsimMon::ParseId(*idArg, id))
         {
-            handler->SendSysMessage("GBM|ERROR|Usage: .dngsim mission detail <mission id>");
+            handler->SendSysMessage(DsimMissionParty::ErrorLine(
+                DsimMissionParty::MakeError("Usage: .dngsim mission detail <mission id>", "usage_detail")));
             return true;
         }
         for (GuildMission const& m : Missions())
@@ -152,7 +153,7 @@ namespace PBDSim
             handler->PSendSysMessage("GBM|MDETAIL_END|{}", m.id);
             return true;
         }
-        handler->SendSysMessage("GBM|ERROR|Unknown mission.");
+        handler->SendSysMessage(DsimMissionParty::ErrorLine(DsimMissionParty::MakeError("Unknown mission.", "unknown_mission")));
         return true;
     }
 }

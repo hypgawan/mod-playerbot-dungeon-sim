@@ -42,6 +42,16 @@ int main()
     CHECK(CheckParty(unknown) == Check::WrongRoles);
 
     CHECK(std::string(Describe(Check::WrongRoles)).find("1 tank") != std::string::npos);
+    CHECK(std::string(Code(Check::WrongRoles)) == "wrong_roles");
+    CHECK(std::string(Code(Check::Duplicate)) == "duplicate");
+    CHECK(std::string(Code(Check::WrongSize)) == "wrong_size");
+
+    // Error lines: text first (older addons read only that), then code and args.
+    CHECK(ErrorLine(MakeError("You must be in a guild.", "")) == "GBM|ERROR|You must be in a guild.");
+    CHECK(ErrorLine(MakeError("You must be in a guild.", "no_guild")) == "GBM|ERROR|You must be in a guild.|no_guild");
+    CHECK(ErrorLine(MakeError("Thorgar is level 45, outside 52-60.", "level", { "Thorgar", "45", "52", "60" })) ==
+        "GBM|ERROR|Thorgar is level 45, outside 52-60.|level|Thorgar|45|52|60");
+    CHECK(ErrorLine(MakeError("a|b", "c|d", { "e|f" })) == "GBM|ERROR|a/b|c/d|e/f");   // no field shift
 
     if (g_fail == 0)
         std::printf("test_mission_party: all checks passed\n");

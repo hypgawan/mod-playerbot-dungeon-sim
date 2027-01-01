@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace DsimMissionParty
@@ -75,6 +76,19 @@ namespace DsimMissionParty
         return tanks == 1 && healers == 1 && dps == 3 ? Check::Ok : Check::WrongRoles;
     }
 
+    // Machine-readable code of a check, for the addon's translated message.
+    inline char const* Code(Check c)
+    {
+        switch (c)
+        {
+            case Check::Ok: return "ok";
+            case Check::WrongSize: return "wrong_size";
+            case Check::Duplicate: return "duplicate";
+            case Check::WrongRoles: return "wrong_roles";
+        }
+        return "invalid_party";
+    }
+
     inline char const* Describe(Check c)
     {
         switch (c)
@@ -85,6 +99,40 @@ namespace DsimMissionParty
             case Check::WrongRoles: return "The party needs 1 tank, 1 healer and 3 DPS.";
         }
         return "Invalid party.";
+    }
+
+    // A refusal for the player: English text (shown as is by older addons) plus a code and its
+    // arguments, which newer addons translate. See ErrorLine for the wire format.
+    struct Error
+    {
+        std::string text;
+        std::string code;
+        std::vector<std::string> args;
+    };
+
+    inline Error MakeError(std::string text, std::string code, std::vector<std::string> args = {})
+    {
+        return Error{ std::move(text), std::move(code), std::move(args) };
+    }
+
+    // GBM|ERROR|<text>|<code>|<arg1>|<arg2>... A '|' inside a field would shift every later field,
+    // so it is replaced by '/'. An error without a code is just GBM|ERROR|<text>, as before.
+    inline std::string ErrorLine(Error const& e)
+    {
+        auto clean = [](std::string v)
+        {
+            for (char& c : v)
+                if (c == '|')
+                    c = '/';
+            return v;
+        };
+        std::string line = "GBM|ERROR|" + clean(e.text);
+        if (e.code.empty())
+            return line;
+        line += "|" + clean(e.code);
+        for (std::string const& a : e.args)
+            line += "|" + clean(a);
+        return line;
     }
 }
 

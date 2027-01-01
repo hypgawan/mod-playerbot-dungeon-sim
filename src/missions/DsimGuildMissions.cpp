@@ -181,7 +181,7 @@ namespace PBDSim
 
         // The server's own pick: the first idle tank and healer in range, then any three others.
         bool PickParty(Player* owner, DungeonTemplate const& dungeon, std::vector<DsimMissionParty::Member>& party,
-            std::string& error)
+            DsimMissionParty::Error& error)
         {
             std::vector<Cand> eligible;
             std::shared_lock<std::shared_mutex> lock(*HashMapHolder<Player>::GetLock());
@@ -204,7 +204,7 @@ namespace PBDSim
                     healer = &c;
             if (!tank || !healer)
             {
-                error = "Need an idle eligible tank and healer in your guild.";
+                error = DsimMissionParty::MakeError("Need an idle eligible tank and healer in your guild.", "need_tank_healer");
                 return false;
             }
 
@@ -219,7 +219,7 @@ namespace PBDSim
             }
             if (party.size() < DefaultGroupSize)
             {
-                error = "Need five idle eligible guild bots in the dungeon's level range.";
+                error = DsimMissionParty::MakeError("Need five idle eligible guild bots in the dungeon's level range.", "need_five");
                 return false;
             }
             return true;
@@ -228,11 +228,12 @@ namespace PBDSim
         // The player's pick: every named bot must be an idle board bot in range, and the five together
         // must make 1 tank, 1 healer and 3 DPS by the role the roster shows (RoleOf).
         bool CheckPickedParty(Player* owner, DungeonTemplate const& dungeon, std::vector<std::string> const& names,
-            std::vector<DsimMissionParty::Member>& party, std::string& error)
+            std::vector<DsimMissionParty::Member>& party, DsimMissionParty::Error& error)
         {
             if (names.size() != DsimMissionParty::PartySize)
             {
-                error = DsimMissionParty::Describe(DsimMissionParty::Check::WrongSize);
+                error = DsimMissionParty::MakeError(DsimMissionParty::Describe(DsimMissionParty::Check::WrongSize),
+                    DsimMissionParty::Code(DsimMissionParty::Check::WrongSize));
                 return false;
             }
             std::string roles;
@@ -241,24 +242,29 @@ namespace PBDSim
                 std::string name = raw;
                 if (!normalizePlayerName(name))
                 {
-                    error = Acore::StringFormat("Invalid bot name: {}.", raw);
+                    error = DsimMissionParty::MakeError(Acore::StringFormat("Invalid bot name: {}.", raw), "bad_name", { raw });
                     return false;
                 }
                 Player* bot = ObjectAccessor::FindPlayerByName(name);
                 if (!IsGuildBoardBot(owner, bot))
                 {
-                    error = Acore::StringFormat("{} is not an online bot of your guild.", name);
+                    error = DsimMissionParty::MakeError(Acore::StringFormat("{} is not an online bot of your guild.", name),
+                        "not_guild_bot", { name });
                     return false;
                 }
                 if (!IsMissionBotIdle(bot))
                 {
-                    error = Acore::StringFormat("{} is busy.", name);
+                    error = DsimMissionParty::MakeError(Acore::StringFormat("{} is busy.", name), "busy", { name });
                     return false;
                 }
                 if (!InLevelRange(bot, dungeon))
                 {
-                    error = Acore::StringFormat("{} is level {}, outside {}-{}.", name, uint32(bot->GetLevel()),
-                        uint32(dungeon.minLevel), uint32(dungeon.maxLevel));
+                    std::string const level = std::to_string(uint32(bot->GetLevel()));
+                    std::string const minLevel = std::to_string(uint32(dungeon.minLevel));
+                    std::string const maxLevel = std::to_string(uint32(dungeon.maxLevel));
+                    error = DsimMissionParty::MakeError(
+                        Acore::StringFormat("{} is level {}, outside {}-{}.", name, level, minLevel, maxLevel),
+                        "level", { name, level, minLevel, maxLevel });
                     return false;
                 }
                 uint8 const role = uint8(RoleOf(bot));
@@ -268,9 +274,16 @@ namespace PBDSim
             DsimMissionParty::Check const check = DsimMissionParty::CheckParty(party);
             if (check != DsimMissionParty::Check::Ok)
             {
-                error = DsimMissionParty::Describe(check);
+                error = DsimMissionParty::MakeError(DsimMissionParty::Describe(check), DsimMissionParty::Code(check));
                 if (check == DsimMissionParty::Check::WrongRoles)
-                    error += " Picked: " + roles + ".";
+                {
+                    // wrong_roles|<tanks>|<healers>|<dps> picked
+                    uint32 counts[4] = { 0, 0, 0, 0 };
+                    for (DsimMissionParty::Member const& m : party)
+                        ++counts[m.role < 4 ? m.role : 0];
+                    error.text += " Picked: " + roles + ".";
+                    error.args = { std::to_string(counts[1]), std::to_string(counts[2]), std::to_string(counts[3]) };
+                }
                 return false;
             }
             return true;
@@ -278,23 +291,23 @@ namespace PBDSim
     }
 
     bool StartGuildMission(Player* owner, uint32 dungeonId, std::vector<std::string> const& names,
-        GuildMission& created, std::string& error)
+        GuildMission& created, DsimMissionParty::Error& error)
     {
         if (!Cfg().GuildMissionsEnabled)
         {
-            error = "Guild missions are disabled.";
+            error = DsimMissionParty::MakeError("Guild missions are disabled.", "disabled");
             return false;
         }
         if (!owner || !owner->GetGuildId())
         {
-            error = "You must be in a guild.";
+            error = DsimMissionParty::MakeError("You must be in a guild.", "no_guild");
             return false;
         }
 
         DungeonTemplate dungeon;
         if (!FindMissionDungeon(dungeonId, dungeon))
         {
-            error = "Unknown or disabled dungeon.";
+            error = DsimMissionParty::MakeError("Unknown or disabled dungeon.", "unknown_dungeon");
             return false;
         }
 
