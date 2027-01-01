@@ -6,9 +6,11 @@ local L = LibStub("AceLocale-3.0"):GetLocale("GuildBotMissions")
 local UI = GBM.UI
 
 local ROSTER_ROW_H, BOT_ROW_H = 26, 24
+local ROSTER_ROWS = 4   -- roster rows visible at once
 
-local panel, rosterTitle, rosterContent, rosterEmpty, nameBox, botsTitle, botContent, botsEmpty
+local panel, rosterTitle, rosterScroll, rosterEmpty, nameBox, botsTitle, botContent, botsEmpty
 local rosterRows, botRows = {}, {}
+local RefreshRosters
 
 local function SaveFromBox()
     if GBM:SaveRoster(nameBox:GetText()) then
@@ -17,11 +19,18 @@ local function SaveFromBox()
     nameBox:ClearFocus()
 end
 
+-- Roster rows hold buttons, so they are NOT put in a scroll child: buttons nested in a ScrollFrame's
+-- scrolled content flickered on the 3.3.5 client. The rows are fixed children of the panel, drawn
+-- above the FauxScrollFrame (which only provides the scroll bar and the first-row offset).
 local function RosterRow(i)
-    local row = CreateFrame("Frame", nil, rosterContent)
+    local row = CreateFrame("Frame", nil, panel)
+    row:SetFrameLevel(rosterScroll:GetFrameLevel() + 2)   -- before its buttons: they stack on top
     row:SetSize(490, 24)
-    row:SetPoint("TOPLEFT", 0, -(i - 1) * ROSTER_ROW_H)
+    row:SetPoint("TOPLEFT", 6, -28 - (i - 1) * ROSTER_ROW_H)
     UI.Skin(row, UI.BG_ROW, UI.EDGE)
+    -- The rows cover the scroll frame: hand the mouse wheel to it.
+    row:EnableMouseWheel(true)
+    row:SetScript("OnMouseWheel", function(_, delta) ScrollFrameTemplate_OnMouseWheel(rosterScroll, delta) end)
     row.name = UI.Text(row, 12, { 1, 1, 1 })
     row.name:SetPoint("LEFT", 8, 0)
     row.name:SetWidth(200)
@@ -73,8 +82,13 @@ function UI.BuildCompose(frame)
     rosterTitle = UI.Text(panel, 13, UI.GOLD)
     rosterTitle:SetPoint("TOPLEFT", 12, -8)
     rosterTitle:SetText(L.rosters)
-    local _, content = UI.Scroll("GuildBotMissionsRosterScroll", panel, 6, -28, 496, 104)
-    rosterContent = content
+    rosterScroll = CreateFrame("ScrollFrame", "GuildBotMissionsRosterScroll", panel, "FauxScrollFrameTemplate")
+    rosterScroll:SetPoint("TOPLEFT", 6, -28)
+    rosterScroll:SetSize(496, ROSTER_ROWS * ROSTER_ROW_H)
+    rosterScroll:SetScript("OnVerticalScroll", function(self, offset)
+        FauxScrollFrame_OnVerticalScroll(self, offset, ROSTER_ROW_H, function() RefreshRosters(GBM:SelectedDungeon()) end)
+    end)
+    for i = 1, ROSTER_ROWS do RosterRow(i):Hide() end
     rosterEmpty = UI.Text(panel, 12, UI.GREY, "CENTER")
     rosterEmpty:SetPoint("TOP", 0, -70)
 
@@ -104,25 +118,31 @@ function UI.BuildCompose(frame)
     return panel
 end
 
-local function RefreshRosters(d)
+RefreshRosters = function(d)
+    if not d then return end
     local state = GBM.state
     local list = GBM.Rosters.List()
     local shown = list or {}
-    for i, entry in ipairs(shown) do
-        local row = rosterRows[i] or RosterRow(i)
+    FauxScrollFrame_Update(rosterScroll, #shown, ROSTER_ROWS, ROSTER_ROW_H)
+    -- nil before the first scroll; too big after a delete shortened the list
+    local offset = math.min(FauxScrollFrame_GetOffset(rosterScroll) or 0, math.max(0, #shown - ROSTER_ROWS))
+    for i, row in ipairs(rosterRows) do
+        local entry = shown[offset + i]
         row.entry = entry
-        row.name:SetText(entry.name)
-        if state.roster and d then
-            local ready = GBM.Party.RosterReady(entry.bots, state.rosterIndex, d)
-            row.ready:SetText(L.rosterReady:format(ready))
-            UI.SetColor(row.ready, ready == #GBM.SLOT_ROLES and UI.GREEN or UI.ORANGE)
+        if entry then
+            row.name:SetText(entry.name)
+            if state.roster then
+                local ready = GBM.Party.RosterReady(entry.bots, state.rosterIndex, d)
+                row.ready:SetText(L.rosterReady:format(ready))
+                UI.SetColor(row.ready, ready == #GBM.SLOT_ROLES and UI.GREEN or UI.ORANGE)
+            else
+                row.ready:SetText("")
+            end
+            row:Show()
         else
-            row.ready:SetText("")
+            row:Hide()
         end
-        row:Show()
     end
-    for i = #shown + 1, #rosterRows do rosterRows[i]:Hide() end
-    rosterContent:SetHeight(math.max(1, #shown * ROSTER_ROW_H))
     if not list or #shown == 0 then
         rosterEmpty:SetText(list and L.noRoster or L.noGuild)
         rosterEmpty:Show()
