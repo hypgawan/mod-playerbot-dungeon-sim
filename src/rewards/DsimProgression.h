@@ -23,8 +23,9 @@ namespace PBDSim
     // The bot's saved ladder position. A bot that out-leveled its saved cap starts the new cap at tier 0.
     Progression LoadProgression(uint32 guidLow, uint8 botLevel);
 
-    // Counts one completed run, moving the bot to the next tier after ClearsToAdvanceTier clears.
-    void AdvanceProgression(uint32 guidLow, uint8 botLevel);
+    // Counts one completed run of `dungeonId`, moving the bot to the next tier after
+    // ClearsToAdvanceTier clears. Content below the bot's tier or outside its level range does not count.
+    void AdvanceProgression(uint32 guidLow, uint8 botLevel, uint32 dungeonId);
 }
 
 #endif

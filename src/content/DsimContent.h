@@ -7,6 +7,7 @@
 #include "Define.h"
 
 #include "common/DsimTypes.h"
+#include "rewards/DsimProgression.h"
 
 class Player;
 
@@ -17,6 +18,10 @@ namespace PBDSim
 
     // False when the core `disables` table disables this map.
     bool IsMapAvailable(uint32 mapId);
+
+    // The mod-individual-progression state the bots may play up to (see ProgressionPolicy). False when
+    // the gate is off (policy 0) or that module is absent or disabled.
+    bool ReferenceProgression(uint8& state);
 
     // False when the progression gate (table playerbot_dungeon_progression_gate) holds this map back.
     bool IsAllowedByProgression(uint32 mapId);
@@ -33,6 +38,10 @@ namespace PBDSim
     // dungeons rather than stalling. `isSim` is set for raids and oversized instances,
     // which run offscreen. False if nothing is runnable.
     bool SelectContentForBot(Player* tank, DungeonTemplate& out, bool& isSim);
+
+    // True when a clear of `dungeonId` counts for this ladder position: a dungeon of the bot's level
+    // during the dungeon tier, a raid of the bot's tier or a later one.
+    bool ClearCountsForLadder(Progression const& prog, uint8 botLevel, uint32 dungeonId);
 }
 
 #endif

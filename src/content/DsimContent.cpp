@@ -13,9 +13,9 @@
 #include "common/DsimPlayerUtil.h"
 #include "common/DsimRobust.h"
 #include "compat/IpBridge.h"
-#include "rewards/DsimProgression.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -33,37 +33,39 @@ namespace PBDSim
         // human is offline; after a restart with nobody online, ProgressionOfflineState
         // applies until the first human logs in. IP's own ProgressionLimit is honored.
         int g_lastHumanState = -1;
+    }
 
-        // Returns false when the gate is inactive (policy 0, IP absent or disabled).
-        bool ReferenceProgression(uint8& state)
+    bool ReferenceProgression(uint8& state)
+    {
+        if (Cfg().ProgressionPolicy == 0 || !PbDsimIp::IsEnabled())
+            return false;
+
+        int value;
+        if (Cfg().ProgressionPolicy == 2)
         {
-            if (Cfg().ProgressionPolicy == 0 || !PbDsimIp::IsEnabled())
-                return false;
-
-            int value;
-            if (Cfg().ProgressionPolicy == 2)
+            value = int(Cfg().ProgressionFixedState);
+        }
+        else
+        {
+            int best = -1;
+            ForEachOnlinePlayer([&best](Player* p)
             {
-                value = int(Cfg().ProgressionFixedState);
-            }
-            else
-            {
-                int best = -1;
-                ForEachOnlinePlayer([&best](Player* p)
-                {
-                    if (p->IsInWorld() && IsHumanPlayer(p))
-                        best = std::max(best, PbDsimIp::GetState(p));
-                });
-                if (best >= 0)
-                    g_lastHumanState = best;
-                value = g_lastHumanState >= 0 ? g_lastHumanState : int(Cfg().ProgressionOfflineState);
-            }
-
-            if (PbDsimIp::Limit() > 0)
-                value = std::min(value, PbDsimIp::Limit());
-            state = uint8(std::max(0, value));
-            return true;
+                if (p->IsInWorld() && IsHumanPlayer(p))
+                    best = std::max(best, PbDsimIp::GetState(p));
+            });
+            if (best >= 0)
+                g_lastHumanState = best;
+            value = g_lastHumanState >= 0 ? g_lastHumanState : int(Cfg().ProgressionOfflineState);
         }
 
+        if (PbDsimIp::Limit() > 0)
+            value = std::min(value, PbDsimIp::Limit());
+        state = uint8(std::max(0, value));
+        return true;
+    }
+
+    namespace
+    {
         // Per-map "state that must be completed to enter", from the world table
         // playerbot_dungeon_progression_gate. A map with no row is never gated.
         std::unordered_map<uint32, uint8> g_gate;
@@ -194,6 +196,23 @@ namespace PBDSim
             return cap >= 70 ? lDungeonOnly : l60;
         }
 
+        // True for a raid stage whose maps are all in the `disables` table.
+        bool IsStageDisabled(ContentStage const& stage)
+        {
+            return stage.isRaid && std::none_of(stage.mapIds.begin(), stage.mapIds.end(),
+                [](uint32 mapId) { return IsMapAvailable(mapId); });
+        }
+
+        // Position of this bot's tier on its ladder; past the end, the last stage. Disabled raids are
+        // skipped, otherwise a bot would wait at that tier forever.
+        std::size_t StageIndex(Progression const& prog, std::vector<ContentStage> const& ladder)
+        {
+            std::size_t index = std::min<std::size_t>(prog.tier, ladder.size() - 1);
+            while (index + 1 < ladder.size() && IsStageDisabled(ladder[index]))
+                ++index;
+            return index;
+        }
+
         // Per-dungeon faction bias: Alliance weight 0..100 (Horde weight = 100 - it).
         // 0 means that faction is never routed there. Matches the classic geography:
         // RFC is Horde-only, the Barrens/Silverpine dungeons lean Horde, Westfall's
@@ -320,10 +339,7 @@ namespace PBDSim
     {
         Progression const prog = LoadProgression(tank->GetGUID().GetCounter(), tank->GetLevel());
         std::vector<ContentStage> const& ladder = Ladder(prog.levelCap);
-        if (ladder.empty())
-            return false;
-        size_t const idx = prog.tier < ladder.size() ? size_t(prog.tier) : ladder.size() - 1;
-        ContentStage stage = ladder[idx];
+        ContentStage stage = ladder[StageIndex(prog, ladder)];
 
         if (stage.isRaid && stage.attuneQuest && Cfg().RequireRealAttunement &&
             !tank->GetQuestRewardStatus(stage.attuneQuest))
@@ -357,5 +373,24 @@ namespace PBDSim
         }
         out = pool[urand(0, uint32(pool.size() - 1))];   // raids: both factions run them
         return true;
+    }
+
+    bool ClearCountsForLadder(Progression const& prog, uint8 botLevel, uint32 dungeonId)
+    {
+        EnsureTemplatesLoaded();
+        auto const row = std::find_if(g_templates.begin(), g_templates.end(),
+            [dungeonId](TemplateRow const& r) { return r.d.id == dungeonId; });
+        if (row == g_templates.end())
+            return false;
+
+        std::vector<ContentStage> const& ladder = Ladder(prog.levelCap);
+        std::size_t const current = StageIndex(prog, ladder);
+        if (!row->isRaid)
+            return !ladder[current].isRaid && botLevel >= row->d.minLevel && botLevel <= row->d.maxLevel;
+
+        return std::any_of(ladder.begin() + current, ladder.end(), [row](ContentStage const& stage)
+        {
+            return std::find(stage.mapIds.begin(), stage.mapIds.end(), row->d.mapId) != stage.mapIds.end();
+        });
     }
 }

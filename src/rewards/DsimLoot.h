@@ -12,6 +12,9 @@ class Player;
 
 namespace PBDSim
 {
+    // Drops the cached reward pools; each is read again on its next use.
+    void InvalidateLootPools();
+
     // Caches the ids of the accounts whose name starts with Playerbots.RandomBotAccountPrefix.
     void LoadPrefixedBotAccounts();
 

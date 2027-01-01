@@ -6,6 +6,7 @@
 #include "GameTime.h"
 
 #include "common/DsimConfig.h"
+#include "content/DsimContent.h"
 
 namespace PBDSim
 {
@@ -52,9 +53,11 @@ namespace PBDSim
         return p;
     }
 
-    void AdvanceProgression(uint32 guidLow, uint8 botLevel)
+    void AdvanceProgression(uint32 guidLow, uint8 botLevel, uint32 dungeonId)
     {
         Progression p = LoadProgression(guidLow, botLevel);
+        if (!ClearCountsForLadder(p, botLevel, dungeonId))
+            return;
         ++p.clearsInTier;
         if (p.clearsInTier >= Cfg().ClearsToAdvanceTier)
         {

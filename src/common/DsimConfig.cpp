@@ -145,6 +145,7 @@ namespace PBDSim
         s.StaleTargetYards = sConfigMgr->GetOption<float>("PlayerbotDungeonSim.Safety.StaleTargetYards", 20.0f);
         s.MissionExpireDays = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.GuildMissions.ExpireDays", 7);
         InvalidateContentCaches();   // re-read the gate and template tables on the next pick (`.reload config`)
+        InvalidateLootPools();
         if (s.ProgressionPolicy != 0 && !PbDsimIp::IsCompiledIn())
             LOG_WARN("module", "[DungeonSim] ProgressionPolicy is set but mod-individual-progression is not built in; gate disabled.");
         s.AnnounceLfgChat = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.AnnounceLfgChat", true);

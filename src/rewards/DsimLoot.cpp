@@ -2,6 +2,7 @@
 
 #include "Chat.h"
 #include "ChatHelper.h"
+#include "ConditionMgr.h"
 #include "Config.h"
 #include "Creature.h"
 #include "DatabaseEnv.h"
@@ -21,10 +22,16 @@
 #include "WorldSession.h"
 
 #include "common/DsimConfig.h"
+#include "content/DsimContent.h"
 #include "rewards/DsimProgression.h"
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdlib>
+#include <map>
 #include <string>
+#include <tuple>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -34,71 +41,151 @@ namespace PBDSim
     {
         std::unordered_set<uint32> g_prefixedBotAccounts;
 
-        std::vector<uint32> LoadDungeonBossEntries(uint32 dungeonId)
+        // A boss's loot rows usually point to its own item tables with a high chance, and to the world
+        // drops shared by many mobs with a low one. The low ones are left out. A few bosses really do
+        // drop shared greens often (Jandice Barov, Ramstein): see BetterReward.
+        constexpr float MinReferenceChance = 10.0f;
+
+        // The mod-individual-progression states in which an item drops: from `minState`, and before
+        // `endState` (0 = no end).
+        struct StateRange
         {
-            std::vector<uint32> out;
-            QueryResult r = WorldDatabase.Query(
-                "SELECT creature_entry FROM playerbot_dungeon_boss_template "
-                "WHERE dungeon_template_id = {} AND creature_entry > 0 ORDER BY boss_order",
-                dungeonId);
-            if (!r)
-                return out;
-            do { out.push_back(r->Fetch()[0].Get<uint32>()); } while (r->NextRow());
-            return out;
+            uint8 minState = 0;
+            uint8 endState = 0;
+        };
+
+        struct PoolItem
+        {
+            uint32 itemId = 0;
+            StateRange range;
+        };
+
+        // Loot source type, loot table, item -> condition group -> range. The groups are alternatives.
+        using DropRules = std::map<std::tuple<uint32, uint32, uint32>, std::map<uint32, StateRange>>;
+
+        // Reward pool of each dungeon, built on first use. World thread only.
+        std::unordered_map<uint32, std::vector<PoolItem>> g_lootPools;
+
+        bool IsRewardGear(uint32 itemId)
+        {
+            ItemTemplate const* p = sObjectMgr->GetItemTemplate(itemId);
+            return p && (p->Class == ITEM_CLASS_ARMOR || p->Class == ITEM_CLASS_WEAPON) &&
+                p->Quality >= ITEM_QUALITY_UNCOMMON;
         }
 
-        // Pull a boss's real drop list from the world DB. Resolves creature_template
-        // .lootid first (the canonical loot key), falling back to the entry itself.
-        std::vector<uint32> LoadBossLoot(uint32 creatureEntry)
+        // mod-individual-progression adds loot conditions such as "drops once AQ is completed". They
+        // test hidden quests, numbered 66000 + state. Without that module there are none.
+        DropRules LoadDropRules()
         {
-            std::vector<uint32> items;
-            if (!creatureEntry)
-                return items;
-
-            uint32 lootId = creatureEntry;
-            if (QueryResult lr = WorldDatabase.Query(
-                "SELECT lootid FROM creature_template WHERE entry = {}", creatureEntry))
+            constexpr uint32 FirstStateQuest = 66000;
+            constexpr uint32 LastState = 18;
+            DropRules rules;
+            QueryResult rows = WorldDatabase.Query(
+                "SELECT SourceTypeOrReferenceId, SourceGroup, SourceEntry, ElseGroup, ConditionValue1, NegativeCondition "
+                "FROM conditions WHERE SourceTypeOrReferenceId IN ({}, {}) AND ConditionTypeOrReference = {} "
+                "AND ConditionValue1 BETWEEN {} AND {}",
+                uint32(CONDITION_SOURCE_TYPE_CREATURE_LOOT_TEMPLATE),
+                uint32(CONDITION_SOURCE_TYPE_REFERENCE_LOOT_TEMPLATE), uint32(CONDITION_QUESTREWARDED),
+                FirstStateQuest + 1, FirstStateQuest + LastState);
+            if (!rows)
+                return rules;
+            do
             {
-                uint32 const lid = lr->Fetch()[0].Get<uint32>();
-                if (lid)
-                    lootId = lid;
-            }
-
-            QueryResult r = WorldDatabase.Query(
-                "SELECT Item FROM creature_loot_template WHERE Entry = {} AND Item > 0 LIMIT 200",
-                lootId);
-            if (!r)
-                return items;
-            do { items.push_back(r->Fetch()[0].Get<uint32>()); } while (r->NextRow());
-            return items;
+                Field* f = rows->Fetch();
+                std::tuple<uint32, uint32, uint32> const drop(
+                    uint32(f[0].Get<int32>()), f[1].Get<uint32>(), uint32(f[2].Get<int32>()));
+                StateRange& range = rules[drop][f[3].Get<uint32>()];
+                uint8 const state = uint8(f[4].Get<uint32>() - FirstStateQuest);
+                if (!f[5].Get<uint8>())
+                    range.minState = std::max(range.minState, state);
+                else
+                    range.endState = range.endState ? std::min(range.endState, state) : state;
+            } while (rows->NextRow());
+            return rules;
         }
 
-        // Every distinct item the dungeon's bosses can drop (the guaranteed reward pool).
-        std::vector<uint32> LoadDungeonLootPool(uint32 dungeonId)
+        // Reads loot rows (Entry, Item, Reference, Chance). In a row with a Reference, Item is not an
+        // item: the row points to another table, which is added to `references`.
+        void ReadLootRows(QueryResult rows, uint32 sourceType, DropRules const& rules,
+            std::vector<PoolItem>& pool, std::vector<uint32>& references)
         {
-            std::vector<uint32> pool;
-            for (uint32 boss : LoadDungeonBossEntries(dungeonId))
+            if (!rows)
+                return;
+            do
             {
-                std::vector<uint32> drops = LoadBossLoot(boss);
-                pool.insert(pool.end(), drops.begin(), drops.end());
+                Field* f = rows->Fetch();
+                uint32 const itemId = f[1].Get<uint32>();
+                int32 const reference = f[2].Get<int32>();
+                if (reference)
+                {
+                    if (f[3].Get<float>() >= MinReferenceChance)
+                        references.push_back(uint32(std::abs(reference)));
+                    continue;
+                }
+                if (!IsRewardGear(itemId))
+                    continue;
+                auto const rule = rules.find(std::make_tuple(sourceType, f[0].Get<uint32>(), itemId));
+                if (rule == rules.end())
+                    pool.push_back({ itemId, {} });
+                else
+                    for (auto const& group : rule->second)
+                        pool.push_back({ itemId, group.second });
+            } while (rows->NextRow());
+        }
+
+        // Every distinct piece of gear the dungeon's bosses can drop (the guaranteed reward pool).
+        // `classic_entry` is the level-60 version of a boss that mod-individual-progression adds
+        // (Onyxia, Naxxramas); it replaces the level-80 one when it exists.
+        std::vector<PoolItem> LoadDungeonLootPool(uint32 dungeonId)
+        {
+            DropRules const rules = LoadDropRules();
+            std::vector<PoolItem> pool;
+            std::vector<uint32> references;
+            ReadLootRows(WorldDatabase.Query(
+                "SELECT l.Entry, l.Item, l.Reference, l.Chance FROM playerbot_dungeon_boss_template b "
+                "LEFT JOIN creature_template classic ON classic.entry = b.classic_entry "
+                "JOIN creature_template c ON c.entry = COALESCE(classic.entry, b.creature_entry) "
+                "JOIN creature_loot_template l ON l.Entry = IF(c.lootid > 0, c.lootid, c.entry) "
+                "WHERE b.dungeon_template_id = {}", dungeonId),
+                uint32(CONDITION_SOURCE_TYPE_CREATURE_LOOT_TEMPLATE), rules, pool, references);
+
+            // A referenced table may point to others: the list grows while it is read.
+            std::unordered_set<uint32> seen;
+            for (std::size_t i = 0; i < references.size(); ++i)
+            {
+                uint32 const reference = references[i];
+                if (seen.insert(reference).second)
+                    ReadLootRows(WorldDatabase.Query(
+                        "SELECT Entry, Item, Reference, Chance FROM reference_loot_template WHERE Entry = {}", reference),
+                        uint32(CONDITION_SOURCE_TYPE_REFERENCE_LOOT_TEMPLATE), rules, pool, references);
             }
-            std::sort(pool.begin(), pool.end());
-            pool.erase(std::unique(pool.begin(), pool.end()), pool.end());
             return pool;
         }
 
-        bool ClassAllowed(ItemTemplate const* p, uint8 cls)
+        // The items of the dungeon that drop at the current progression, each listed once. The
+        // progression is the one that gates the dungeons (the players' by default): most random bots
+        // have none of their own.
+        std::vector<uint32> DungeonLootPool(uint32 dungeonId)
         {
-            if (p->AllowableClass == uint32(-1))
-                return true;
-            return (uint32(p->AllowableClass) & (1u << (cls - 1))) != 0;
+            auto it = g_lootPools.find(dungeonId);
+            if (it == g_lootPools.end())
+                it = g_lootPools.emplace(dungeonId, LoadDungeonLootPool(dungeonId)).first;
+
+            uint8 state = 0;
+            bool const gated = ReferenceProgression(state);
+            std::vector<uint32> items;
+            for (PoolItem const& item : it->second)
+                if (!gated || (state >= item.range.minState && (!item.range.endState || state < item.range.endState)))
+                    items.push_back(item.itemId);
+            std::sort(items.begin(), items.end());
+            items.erase(std::unique(items.begin(), items.end()), items.end());
+            return items;
         }
 
-        bool RaceAllowed(ItemTemplate const* p, uint8 race)
+        // Quality first: a boss's own rare beats a shared green one item level higher.
+        bool BetterReward(ItemTemplate const* a, ItemTemplate const* b)
         {
-            if (p->AllowableRace == uint32(-1))
-                return true;
-            return (uint32(p->AllowableRace) & (1u << (race - 1))) != 0;
+            return a->Quality != b->Quality ? a->Quality > b->Quality : a->ItemLevel > b->ItemLevel;
         }
 
         void EquipSlotsFor(uint8 invType, std::vector<uint8>& slots)
@@ -137,10 +224,11 @@ namespace PBDSim
                 return false;
             if (p->Class != ITEM_CLASS_ARMOR && p->Class != ITEM_CLASS_WEAPON)
                 return false;                       // gear only
-            if (p->RequiredLevel && bot->GetLevel() < p->RequiredLevel)
-                return false;
-            if (!ClassAllowed(p, bot->getClass()) || !RaceAllowed(p, bot->getRace()))
-                return false;
+            if (bot->CanUseItem(p) != EQUIP_ERR_OK)
+                return false;                       // level, class, race, faction
+            if (uint32 const skill = p->GetSkill())
+                if (!bot->GetSkillValue(skill))
+                    return false;                   // armor or weapon type the bot cannot wear
             std::vector<uint8> slots;
             EquipSlotsFor(p->InventoryType, slots);
             return !slots.empty();
@@ -358,7 +446,7 @@ namespace PBDSim
         if (!Cfg().AwardEnabled)
             return;
 
-        std::vector<uint32> const pool = LoadDungeonLootPool(run.dungeonId);
+        std::vector<uint32> const pool = DungeonLootPool(run.dungeonId);
 
         for (ObjectGuid const& g : run.members)
         {
@@ -369,24 +457,27 @@ namespace PBDSim
                 continue;
 
             // Award up to N best distinct upgrades from this dungeon's drops.
-            std::unordered_set<uint32> awarded;
-            for (uint32 n = 0; n < Cfg().AwardItemsPerRun; ++n)
+            // An item that could not be given (unique, bags full) is not tried again.
+            std::unordered_set<uint32> tried;
+            uint32 awarded = 0;
+            while (awarded < Cfg().AwardItemsPerRun)
             {
                 ItemTemplate const* best = nullptr;
                 for (uint32 id : pool)
                 {
-                    if (awarded.count(id))
+                    if (tried.count(id))
                         continue;
                     ItemTemplate const* p = sObjectMgr->GetItemTemplate(id);
                     if (!p || !ItemUsableBy(m, p) || !ItemIsUpgrade(m, p))
                         continue;
-                    if (!best || p->ItemLevel > best->ItemLevel)
+                    if (!best || BetterReward(p, best))
                         best = p;
                 }
                 if (!best)
                     break;
+                tried.insert(best->ItemId);
                 if (GiveItem(m, best->ItemId))
-                    awarded.insert(best->ItemId);
+                    ++awarded;
             }
 
             if (uint32 lego = RollLegendary(m))
@@ -395,7 +486,7 @@ namespace PBDSim
             if (Cfg().AwardGoldCopper)
                 m->ModifyMoney(int32(Cfg().AwardGoldCopper));
 
-            AdvanceProgression(m->GetGUID().GetCounter(), m->GetLevel());
+            AdvanceProgression(m->GetGUID().GetCounter(), m->GetLevel(), run.dungeonId);
         }
 
         LOG_INFO("module", "[DungeonSim] Run #{} {}: awarded boss loot + progression to party.",
@@ -407,7 +498,7 @@ namespace PBDSim
         if (!bot || !EligibleForBonusGear(bot))
             return false;
 
-        std::vector<uint32> const pool = LoadDungeonLootPool(mission.dungeonId);
+        std::vector<uint32> const pool = DungeonLootPool(mission.dungeonId);
 
         uint32 awarded = 0;
         std::unordered_set<uint32> used;
@@ -432,10 +523,15 @@ namespace PBDSim
 
         if (Cfg().AwardGoldCopper)
             bot->ModifyMoney(int32(Cfg().AwardGoldCopper));
-        AdvanceProgression(bot->GetGUID().GetCounter(), bot->GetLevel());
+        AdvanceProgression(bot->GetGUID().GetCounter(), bot->GetLevel(), mission.dungeonId);
         LOG_INFO("module", "[DungeonSim] Guild mission #{}: {} returned from {} with {} upgrade(s).",
             mission.id, bot->GetName(), mission.dungeonName, awarded);
         return true;
+    }
+
+    void InvalidateLootPools()
+    {
+        g_lootPools.clear();
     }
 
     void LoadPrefixedBotAccounts()
