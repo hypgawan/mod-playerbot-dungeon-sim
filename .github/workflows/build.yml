@@ -23,9 +23,10 @@ env:
   IP_REPO: ZhengPeiRu21/mod-individual-progression
   IP_REF: master
   # This module needs the PATCHED mod-dungeon-clear (StartAutonomousClear, IsClearActive,
-  # DescribeClear). By default: the fork of the same owner, branch dev.
+  # DescribeClear): the fork of the same owner. main is built against its released branch (master),
+  # every other branch against dev.
   DC_REPO: ${{ github.repository_owner }}/mod-dungeon-clear
-  DC_REF: dev
+  DC_REF: ${{ github.ref_name == 'main' && 'master' || 'dev' }}
   CCACHE_DIR: ${{ github.workspace }}/.ccache
   CCACHE_BASEDIR: ${{ github.workspace }}
   CCACHE_MAXSIZE: "2G"
@@ -50,12 +51,10 @@ jobs:
 
       - name: Unit tests (pure helpers)
         run: |
-          g++ -std=c++17 -Wall -Wextra -Werror -I src tools/test_monitor_util.cpp -o /tmp/test_monitor_util
-          /tmp/test_monitor_util
-          g++ -std=c++17 -Wall -Wextra -Werror -I src tools/test_safety.cpp -o /tmp/test_safety
-          /tmp/test_safety
-          g++ -std=c++17 -Wall -Wextra -Werror -I src tools/test_robust.cpp -o /tmp/test_robust
-          /tmp/test_robust
+          for test in tools/test_*.cpp; do
+            g++ -std=c++17 -Wall -Wextra -Werror -I src "$test" -o /tmp/unit_test
+            /tmp/unit_test
+          done
 
       - name: Config keys lint
         run: python3 tools/check_config_keys.py
