@@ -18,6 +18,7 @@
 #include "common/DsimRobust.h"
 #include "compat/BotActivityRegistry.h"
 #include "content/DsimContent.h"
+#include "missions/DsimMissionDuration.h"
 #include "missions/DsimMissionParty.h"
 #include "monitoring/DsimMonitorUtil.h"
 #include "rewards/DsimLoot.h"
@@ -334,7 +335,9 @@ namespace PBDSim
         created.dungeonId = dungeon.id;
         created.dungeonName = dungeon.name;
         created.startedAt = now;
-        created.endsAt = now + urand(Cfg().GuildMissionMinSeconds, Cfg().GuildMissionMaxSeconds);
+        int32 const randomPercent = int32(Cfg().GuildMissionRandomPercent);
+        created.endsAt = now + DsimMissionDuration::Seconds(dungeon.minLevel, Cfg().GuildMissionMinSeconds,
+            Cfg().GuildMissionMaxSeconds, irand(-randomPercent, randomPercent));
         SaveGuildMission(created, 0);
         for (DsimMissionParty::Member const& m : party)
         {

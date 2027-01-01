@@ -6,6 +6,7 @@
 #include "common/DsimRobust.h"
 #include "compat/IpBridge.h"
 #include "content/DsimContent.h"
+#include "missions/DsimMissionDuration.h"
 #include "rewards/DsimLoot.h"
 
 #include <algorithm>
@@ -47,6 +48,9 @@ namespace PBDSim
             Bound("ClearsToAdvanceTier", s.ClearsToAdvanceTier, 1u, 1000u);
             Bound("AwardItemsPerRun", s.AwardItemsPerRun, 0u, 10u);
             Bound("GuildMissions.ItemsPerBot", s.GuildMissionItemsPerBot, 0u, 10u);
+            Bound("GuildMissions.MinSeconds", s.GuildMissionMinSeconds, 1u, DsimMissionDuration::CapSeconds);
+            Bound("GuildMissions.MaxSeconds", s.GuildMissionMaxSeconds, 1u, DsimMissionDuration::CapSeconds);
+            Bound("GuildMissions.RandomPercent", s.GuildMissionRandomPercent, 0u, DsimMissionDuration::MaxRandomPercent);
             Bound("PersonalLoot.ItemsPerKill", s.PersonalLootItemsPerKill, 0u, 10u);
             Bound("PersonalLoot.Range", s.PersonalLootRange, 10.0f, 500.0f);
             Bound("Safety.ShutdownRecallSeconds", s.ShutdownRecallSeconds, 0u, 3600u);
@@ -84,10 +88,10 @@ namespace PBDSim
         s.LevelBandWidth = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.LevelBandWidth", 4);
         s.TankLevelsBelowMax = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.TankLevelsBelowMax", 3);
         s.MemberLevelsBelowTankFloor = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.MemberLevelsBelowTankFloor", 2);
-        s.MinGroupSize = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.MinGroupSize", 3);
+        s.MinGroupSize = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.MinGroupSize", 5);
         s.EntranceSpread = float(sConfigMgr->GetOption<float>("PlayerbotDungeonSim.EntranceSpread", 4.0f));
         s.EnterTimeoutSeconds = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.EnterTimeoutSeconds", 60);
-        s.MaxRunMinutes = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.MaxRunMinutes", 45);
+        s.MaxRunMinutes = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.MaxRunMinutes", 150);
         s.StartupDelaySeconds = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.StartupDelaySeconds", 120);
         s.ReturnToCityOnEnd = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.ReturnToCityOnEnd", true);
 
@@ -112,8 +116,9 @@ namespace PBDSim
         LoadPrefixedBotAccounts();
 
         s.GuildMissionsEnabled = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.GuildMissions.Enable", true);
-        s.GuildMissionMinSeconds = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.GuildMissions.MinSeconds", 120);
-        s.GuildMissionMaxSeconds = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.GuildMissions.MaxSeconds", 300);
+        s.GuildMissionMinSeconds = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.GuildMissions.MinSeconds", 480);
+        s.GuildMissionMaxSeconds = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.GuildMissions.MaxSeconds", 1200);
+        s.GuildMissionRandomPercent = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.GuildMissions.RandomPercent", 20);
         s.GuildMissionItemsPerBot = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.GuildMissions.ItemsPerBot", 2);
         if (s.GuildMissionMaxSeconds < s.GuildMissionMinSeconds)
             s.GuildMissionMaxSeconds = s.GuildMissionMinSeconds;
@@ -129,7 +134,7 @@ namespace PBDSim
         s.RecoveryMaxAgeDays = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Safety.Recovery.MaxAgeDays", 7);
         s.StrayBotsOnStartup = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.Safety.Recovery.StrayBotsOnStartup", true);
         s.StrayWindowMinutes = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Safety.Recovery.StrayWindowMinutes", 10);
-        s.StallMinutes = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Safety.StallMinutes", 20);
+        s.StallMinutes = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Safety.StallMinutes", 60);
         s.StallReportMinutes = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Safety.StallReportMinutes", 10);
         s.StallRecoverMinutes = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Safety.StallRecoverMinutes", 15);
         s.MaxStallRecoveries = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Safety.MaxStallRecoveries", 2);

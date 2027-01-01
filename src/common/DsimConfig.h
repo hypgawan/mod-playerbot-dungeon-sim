@@ -20,10 +20,10 @@ namespace PBDSim
         uint32 LevelBandWidth = 4;             // max level spread between tank and a groupmate
         uint32 TankLevelsBelowMax = 3;         // a dungeon's tank: at least its max level minus this (never under its min)
         uint32 MemberLevelsBelowTankFloor = 2; // the other members: at least the tank's floor minus this
-        uint32 MinGroupSize = 3;               // smallest party a run carries on with (incl. tank); raid sims: to start
+        uint32 MinGroupSize = 5;               // smallest party a run carries on with (incl. tank); raid sims: to start
         float  EntranceSpread = 4.0f;          // yards of scatter at the instance start
         uint32 EnterTimeoutSeconds = 60;       // give up assembling inside after this
-        uint32 MaxRunMinutes = 45;             // hard cap on a clear before we recall the party
+        uint32 MaxRunMinutes = 150;            // hard cap on a clear before we recall the party
         uint32 StartupDelaySeconds = 120;      // let playerbots finish login churn first
         bool   ReturnToCityOnEnd = true;
 
@@ -46,8 +46,9 @@ namespace PBDSim
 
         // ---- player-dispatched guild missions ----
         bool   GuildMissionsEnabled = true;
-        uint32 GuildMissionMinSeconds = 120;
-        uint32 GuildMissionMaxSeconds = 300;
+        uint32 GuildMissionMinSeconds = 480;   // length at the lowest dungeon (DsimMissionDuration)
+        uint32 GuildMissionMaxSeconds = 1200;  // length at the top dungeons (min level 58)
+        uint32 GuildMissionRandomPercent = 20; // +/- random share of the length
         uint32 GuildMissionItemsPerBot = 2;
         uint32 MissionExpireDays = 7;          // drop a finished guild mission nobody could collect (0 = never)
 
@@ -69,7 +70,7 @@ namespace PBDSim
         uint32 RecoveryMaxAgeDays = 7;         // forget never-returning bots after this long (0 = never)
         bool   StrayBotsOnStartup = true;      // after a start, send bots found alone in dungeons home
         uint32 StrayWindowMinutes = 10;        // ... during this long after the start
-        uint32 StallMinutes = 20;              // end a clear in which no boss died for this long (0 = off)
+        uint32 StallMinutes = 60;              // end a clear in which no boss died for this long (0 = off)
         uint32 StallReportMinutes = 10;        // log the party's state after this long without progress (0 = off)
         uint32 StallRecoverMinutes = 15;       // regroup a stalled all-bot party at the entrance after this long (0 = off)
         uint32 MaxStallRecoveries = 2;         // ... at most this many times per run

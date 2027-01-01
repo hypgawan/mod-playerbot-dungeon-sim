@@ -84,9 +84,11 @@ PlayerbotDungeonSim.MemberLevelsBelowTankFloor = 2
 #        always starts as a full tank / healer / DPS party; this is how many bots must
 #        get inside before the enter timeout, and the number of members still online
 #        below which a run is ended. A raid sim needs this many free bots to start.
-#        Default: 3
+#        With the default 5, a dungeon run goes on only with its whole party: it ends
+#        as soon as a member is lost.
+#        Default: 5
 #
-PlayerbotDungeonSim.MinGroupSize = 3
+PlayerbotDungeonSim.MinGroupSize = 5
 
 #
 #    PlayerbotDungeonSim.EntranceSpread
@@ -108,9 +110,9 @@ PlayerbotDungeonSim.EnterTimeoutSeconds = 60
 #    PlayerbotDungeonSim.MaxRunMinutes
 #        Hard cap on a single clear. If dungeon clear hasn't finished by then,
 #        the party is recalled.
-#        Default: 45
+#        Default: 150
 #
-PlayerbotDungeonSim.MaxRunMinutes = 45
+PlayerbotDungeonSim.MaxRunMinutes = 150
 
 #
 #    PlayerbotDungeonSim.StartupDelaySeconds
@@ -296,9 +298,21 @@ PlayerbotDungeonSim.PersonalLoot.Range = 200
 #
 PlayerbotDungeonSim.GuildMissions.Enable = 1
 
-# Random mission duration bounds (default: two to five minutes).
-PlayerbotDungeonSim.GuildMissions.MinSeconds = 120
-PlayerbotDungeonSim.GuildMissions.MaxSeconds = 300
+#
+#    PlayerbotDungeonSim.GuildMissions.MinSeconds
+#    PlayerbotDungeonSim.GuildMissions.MaxSeconds
+#    PlayerbotDungeonSim.GuildMissions.RandomPercent
+#        Mission length follows the dungeon's minimum level: MinSeconds for the lowest
+#        dungeon (Ragefire Chasm, 13), MaxSeconds for the top dungeons (minimum level 58:
+#        Stratholme, Scholomance, Upper Blackrock Spire), in between
+#        for the others (Uldaman: about 15 minutes with the defaults). RandomPercent is
+#        added or taken off at random (0-50). No mission lasts more than 30 minutes
+#        (1800 seconds): higher values are lowered to that.
+#        Default: 480 (8 min), 1200 (20 min), 20
+#
+PlayerbotDungeonSim.GuildMissions.MinSeconds = 480
+PlayerbotDungeonSim.GuildMissions.MaxSeconds = 1200
+PlayerbotDungeonSim.GuildMissions.RandomPercent = 20
 
 # Maximum random usable upgrades awarded to each bot per completed mission.
 PlayerbotDungeonSim.GuildMissions.ItemsPerBot = 2
@@ -470,10 +484,10 @@ PlayerbotDungeonSim.Safety.Recovery.StrayWindowMinutes = 10
 #        least 20 yards from where it last counted as progress, so a slow clear of a large dungeon
 #        is not cut. Ignored when higher than MaxRunMinutes. 0 = off.
 #
-#        Default: 20
+#        Default: 60
 #
 
-PlayerbotDungeonSim.Safety.StallMinutes = 20
+PlayerbotDungeonSim.Safety.StallMinutes = 60
 
 #
 #    PlayerbotDungeonSim.Safety.StallReportMinutes
