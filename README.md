@@ -120,6 +120,13 @@ Then rebuild (step 2). New settings appear in the `.conf.dist` files: copy the o
   kept out of playerbots' level resets and periodic re-randomizing, so what they loot stays on them and the later
   raids' gear floors can be reached. Raids pick core raiders first. A raider leaves after `Raids.CoreIdleDays` (7)
   without a raid. Those bots stay at level 60; playerbots balances its level brackets with the other bots.
+- **A gear cap per expansion.** Without a cap, playerbots gives a random bot the best blues of its level each time it
+  gears it (Ahn'Qiraj-era ones at 60), and the raids' gear floors mean nothing. With mod-individual-progression, the
+  module keeps playerbots' `Playerbots.RandomGearScoreLimit` on the players' expansion: `GearCap.Vanilla` (63, the
+  pre-raid dungeon blues) up to state 7, `GearCap.TBC` (115) from 8, `GearCap.WotLK` (200) from 13. It is set in
+  playerbots' memory and checked every minute; playerbots' config file is not changed, and is used again without that
+  module, with `ProgressionPolicy = 0` or `GearCap.Enabled = 0`. The cap applies at a bot's next re-gear. After a
+  start, until a human logs in, the state is `ProgressionOfflineState`: raise it when you move to the next expansion.
 - **Molten Core with mod-individual-progression**: with `IndividualProgression.MoltenCore.ManualRuneHandling = 1` (its
   default), Majordomo Executus only comes once the Runes of the Firelord are doused. After each boss, a bot of the
   raid douses its rune, like a player with the Aqual Quintessence. Only this module's raids do it: in a raid you lead,
@@ -263,7 +270,7 @@ modules on one shared path (older exceptions: `loader.h`, `compat/IpBridge.*`, `
 | `content/` | Dungeon templates, `disables` table, progression gate, content ladder |
 | `rewards/` | Ladder progression (per bot for dungeons, per faction for raids: `DsimFactionProgress`), run and mission awards, personal loot |
 | `social/` | City staging and channel announces |
-| `runs/` | Runs in flight and their state machine (`DsimRunManager`), forming runs (`DsimFormation`), guards against playerbots maintenance (`DsimRunGuards`), raid scripting (`DsimRaidScripts`: Molten Core runes and Majordomo's chest), the protected raider core (`DsimRaidCore`) |
+| `runs/` | Runs in flight and their state machine (`DsimRunManager`), forming runs (`DsimFormation`), guards against playerbots maintenance (`DsimRunGuards`), raid scripting (`DsimRaidScripts`: Molten Core runes and Majordomo's chest), the protected raider core (`DsimRaidCore`), the random bot gear cap per expansion (`DsimGearCap`, rules in `common/DsimGearCap.h`) |
 | `safety/` | Crash journal, recovery and stray sweeps, pure decision rules (`DsimSafety.h`) |
 | `missions/` | Guild missions |
 | `monitoring/` | Clear sampling, run history, status views |

@@ -536,6 +536,40 @@ PlayerbotDungeonSim.ProgressionFixedState = 0
 
 PlayerbotDungeonSim.ProgressionOfflineState = 0
 
+#
+#    PlayerbotDungeonSim.GearCap.Enabled
+#        Keeps the item level cap of the gear playerbots generates for random bots
+#        (Playerbots.RandomGearScoreLimit) on the expansion the players are in, by the
+#        same individual-progression state as the gate above: Classic up to state 7,
+#        The Burning Crusade from 8 (level 70 open), Wrath of the Lich King from 13.
+#        Without playerbots' cap, a random bot gets the best blues of its level at each
+#        re-gear (Ahn'Qiraj-era ones at 60), and the raids' gear floors mean nothing.
+#        The value is set in playerbots' memory, checked every minute (an expansion
+#        change, a playerbots config reload); its config file is not changed and is used
+#        again with 0, without mod-individual-progression or with ProgressionPolicy = 0.
+#        The cap applies at a bot's next re-gear; gear already worn is kept. It is one
+#        cap for every bot level, as playerbots has it. With ProgressionPolicy = 1, until
+#        a human logs in after a start the state is ProgressionOfflineState: raise it
+#        when you move to the next expansion, or the bots geared meanwhile get the
+#        Classic cap.
+#        Default: 1
+#
+PlayerbotDungeonSim.GearCap.Enabled = 1
+
+#
+#    PlayerbotDungeonSim.GearCap.Vanilla
+#    PlayerbotDungeonSim.GearCap.TBC
+#    PlayerbotDungeonSim.GearCap.WotLK
+#        The cap (an item level; 0 = no cap) for each expansion. The defaults keep the
+#        blues of the expansion's dungeons: pre-raid ones (63), heroic ones (115, 200).
+#        With a blue quality limit (Playerbots.RandomGearQualityLimit = 3) a cap lets
+#        blues up to that item level and greens a little higher (playerbots weighs them).
+#        Default: 63, 115, 200
+#
+PlayerbotDungeonSim.GearCap.Vanilla = 63
+PlayerbotDungeonSim.GearCap.TBC = 115
+PlayerbotDungeonSim.GearCap.WotLK = 200
+
 ###################################################################################################
 # SHUTDOWN AND CRASH SAFETY
 ###################################################################################################

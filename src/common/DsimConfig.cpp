@@ -166,6 +166,10 @@ namespace PBDSim
         s.ProgressionPolicy = std::min<uint32>(2, sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.ProgressionPolicy", 1));
         s.ProgressionFixedState = std::min<uint32>(18, sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.ProgressionFixedState", 0));
         s.ProgressionOfflineState = std::min<uint32>(18, sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.ProgressionOfflineState", 0));
+        s.GearCapEnabled = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.GearCap.Enabled", true);
+        s.GearCapVanilla = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.GearCap.Vanilla", 63);
+        s.GearCapTbc = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.GearCap.TBC", 115);
+        s.GearCapWotlk = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.GearCap.WotLK", 200);
         s.ShutdownRecallSeconds = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Safety.ShutdownRecallSeconds", 90);
         s.RecoveryEnable = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.Safety.Recovery.Enable", true);
         s.RecoveryIntervalSeconds = std::max<uint32>(5, sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Safety.Recovery.IntervalSeconds", 30));

@@ -78,6 +78,12 @@ namespace PBDSim
         uint32 ProgressionFixedState = 0;      // policy 2
         uint32 ProgressionOfflineState = 0;    // policy 1, no human online and nothing cached yet
 
+        // ---- random bot gear cap per expansion (playerbots' RandomGearScoreLimit) ----
+        bool   GearCapEnabled = true;          // only with an individual-progression gate
+        uint32 GearCapVanilla = 63;            // item level; 0 = no cap
+        uint32 GearCapTbc = 115;
+        uint32 GearCapWotlk = 200;
+
         // ---- shutdown / crash safety ----
         uint32 ShutdownRecallSeconds = 90;     // recall runs this long before a scheduled shutdown (0 = off)
         bool   RecoveryEnable = true;          // move orphaned bots out of dungeons

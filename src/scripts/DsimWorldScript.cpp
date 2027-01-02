@@ -9,6 +9,7 @@
 #include "common/DsimConfig.h"
 #include "missions/DsimGuildMissions.h"
 #include "runs/DsimFormation.h"
+#include "runs/DsimGearCap.h"
 #include "runs/DsimRaidCore.h"
 #include "runs/DsimRunManager.h"
 #include "safety/DsimRecovery.h"
@@ -47,6 +48,8 @@ public:
         // The raider core keeps its bots out of playerbots' resets from the start, before its first
         // bracket pass; it also lets them go when the module is off (Raids.CoreSize = 0).
         TickRaidCore(diff);
+        // Runs when the module is off too: it then gives playerbots its own gear cap back.
+        TickGearCap(diff);
 
         if (!Cfg().Enable)
         {
