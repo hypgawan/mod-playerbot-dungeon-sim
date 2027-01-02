@@ -116,6 +116,16 @@ Then rebuild (step 2). New settings appear in the `.conf.dist` files: copy the o
   (AQ40, BWL, AQ20, then MC / ZG). Naxxramas 40 and the level-60 Onyxia come with that module; without it, maps 533 and
   249 hold their level-80 versions and are never picked. Bots of level 61 and above do not
   lead runs yet.
+- **Raid lockouts follow the core.** A bot is held out of a raid it is saved to (the core's instance save, reset weekly
+  for the 40-player raids and every 3 days for Zul'Gurub and the Ruins of Ahn'Qiraj); playerbots also drops a random
+  bot's saves each time it re-randomizes it, but the raider core is kept out of that. With `Raids.ClearsToAdvanceTier`
+  3, a faction may need up to about three lockouts per tier. On a solo server that pace may feel slow: the core's
+  `Rate.InstanceResetTime` (`worldserver.conf`) shortens the period for everyone, players included (the period is the
+  raid's reset time times this rate, rounded down to whole days, at least one day; `0.15` resets every raid daily, at
+  `Instance.ResetTimeHour`). Reset dates are real dates kept in `characters.instance_reset`; on a current core
+  (AzerothCore PR #27949, October 2026) the resets missed while the server was down run at the next start. A new rate
+  applies after each map's next scheduled reset, or at once if that table is emptied while the worldserver is stopped.
+  Lowering `Raids.ClearsToAdvanceTier` is the other lever.
 - **A protected raider core.** Bots that took part in a raid form a core of up to `Raids.CoreSize` (50) per faction,
   kept out of playerbots' level resets and periodic re-randomizing, so what they loot stays on them and the later
   raids' gear floors can be reached. Raids pick core raiders first. A raider leaves after `Raids.CoreIdleDays` (7)
