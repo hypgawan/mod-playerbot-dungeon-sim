@@ -35,7 +35,7 @@ namespace PBDSim
         uint32 AwardGoldCopper = 50000;        // 5g per completed run
         uint32 ClearsToAdvanceTier = 8;        // completions before the next content tier
         uint32 LegendaryChance = 2000;         // 1-in-N legendary roll per completed run (0 = off)
-        uint32 LegendaryMinTier = 4;           // must be this deep in the raid ladder to be eligible
+        uint32 LegendaryMinTier = 3;           // must be this deep in the raid ladder to be eligible
         uint32 LegendaryMinItemLevel = 70;     // gear gate: avg equipped item level required
 
         // ---- player-led companion personal loot ----

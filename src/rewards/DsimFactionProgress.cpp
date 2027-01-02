@@ -13,6 +13,7 @@
 #include "common/DsimRaid.h"
 #include "content/DsimContent.h"
 
+#include <algorithm>
 #include <set>
 #include <utility>
 
@@ -22,7 +23,7 @@ namespace PBDSim
     {
         struct FactionState
         {
-            uint32 tier = DsimRaid::FirstRaidTier;
+            uint32 tier = DsimRaid::StateStart;   // an individual-progression state
             uint32 clears = 0;
         };
 
@@ -44,7 +45,7 @@ namespace PBDSim
                     uint8 const team = f[0].Get<uint8>();
                     if (team > 1)
                         continue;
-                    g_factions[team].tier = std::max(f[1].Get<uint32>(), DsimRaid::FirstRaidTier);
+                    g_factions[team].tier = std::min<uint32>(f[1].Get<uint32>(), DsimRaid::StateNaxx);
                     g_factions[team].clears = f[2].Get<uint32>();
                 } while (r->NextRow());
             }
@@ -71,20 +72,58 @@ namespace PBDSim
         }
     }
 
+    namespace
+    {
+        uint32 Now()
+        {
+            return uint32(GameTime::GetGameTime().count());
+        }
+
+        void Save(uint8 team)
+        {
+            CharacterDatabase.Execute(
+                "REPLACE INTO playerbot_dungeon_sim_faction_progress (team, tier, clears, updated) VALUES ({}, {}, {}, {})",
+                team, g_factions[team].tier, g_factions[team].clears, Now());
+        }
+
+        // The faction's state as it plays now, stored when it moved: raids in the `disables` table
+        // passed, and Ahn'Qiraj opened once the players opened it (the gong and the war effort are
+        // theirs: IP's state 4).
+        FactionState& Current(uint8 team)
+        {
+            Load();
+            FactionState& state = g_factions[team];
+            uint32 tier = CurrentRaidState(state.tier);
+            uint32 const opened = DsimRaid::OpenAhnQiraj(tier, PlayersReachedState(uint8(DsimRaid::StatePreAQ)));
+            if (opened != tier)
+            {
+                LOG_INFO("module", "[DungeonSim] The gates of Ahn'Qiraj are open: the {} bots may raid them now.",
+                    TeamName(team));
+                tier = CurrentRaidState(opened);
+            }
+            if (tier != state.tier)
+            {
+                state.tier = tier;
+                state.clears = 0;
+                Save(team);
+            }
+            return state;
+        }
+    }
+
     uint32 FactionRaidTier(uint8 team)
     {
-        Load();
-        return CurrentRaidTier(team <= 1 ? g_factions[team].tier : DsimRaid::FirstRaidTier);
+        if (!RaidLadderApplies())
+            return DsimRaid::StateNaxx;   // no tiers: every raid is open, the gear floors decide
+        return team <= 1 ? Current(team).tier : uint32(DsimRaid::StateStart);
     }
 
     void OnRaidCleared(Run const& run)
     {
-        Load();
         uint8 const team = run.team;
-        uint32 const stage = RaidTierOfMap(run.mapId);
-        if (team > 1 || !stage)
+        if (team > 1 || !DsimRaid::IsLadderRaid(run.mapId))
             return;
-        uint32 const now = uint32(GameTime::GetGameTime().count());
+        Load();
 
         if (g_firsts.emplace(team, run.mapId).second)
         {
@@ -92,55 +131,59 @@ namespace PBDSim
             CharacterDatabase.EscapeString(leader);
             CharacterDatabase.Execute(
                 "INSERT IGNORE INTO playerbot_dungeon_sim_raid_first (team, map_id, cleared_at, leader) "
-                "VALUES ({}, {}, {}, '{}')", team, run.mapId, now, leader);
+                "VALUES ({}, {}, {}, '{}')", team, run.mapId, Now(), leader);
             LOG_INFO("module", "[DungeonSim] First clear of {} by the {} bots (run #{}, led by {}).",
                 run.name, TeamName(team), run.id, leader.empty() ? std::string("?") : leader);
         }
 
-        FactionState& state = g_factions[team];
-        // A stored tier whose raid is disabled now counts as the raid the faction really runs.
-        uint32 const current = CurrentRaidTier(state.tier);
-        bool const normalized = current != state.tier;
-        if (normalized)
-        {
-            state.tier = current;
-            state.clears = 0;
-        }
-        DsimRaid::FactionStep const step = DsimRaid::AdvanceFaction(state.tier, state.clears, stage,
-            NextRaidTier(state.tier), Cfg().RaidsClearsToAdvanceTier);
+        if (!RaidLadderApplies())
+            return;   // no tiers without an individual-progression gate: only the first clears are kept
+        FactionState& state = Current(team);
+        DsimRaid::FactionStep const step =
+            DsimRaid::AdvanceFaction(state.tier, state.clears, run.mapId, Cfg().RaidsClearsToAdvanceTier);
         if (step.tier == state.tier && step.clears == state.clears)
-        {
-            if (normalized)   // a lower raid run again, but the stored tier was moved: save it
-                CharacterDatabase.Execute("REPLACE INTO playerbot_dungeon_sim_faction_progress (team, tier, clears, "
-                    "updated) VALUES ({}, {}, {}, {})", team, state.tier, state.clears, now);
-            return;
-        }
+            return;   // a raid that moves nothing at this state
+        std::string const counted = AdvancingRaidNames(state.tier);
         state.tier = step.tier;
         state.clears = step.clears;
-        CharacterDatabase.Execute(
-            "REPLACE INTO playerbot_dungeon_sim_faction_progress (team, tier, clears, updated) VALUES ({}, {}, {}, {})",
-            team, state.tier, state.clears, now);
+        Current(team);   // passes disabled raids, opens Ahn'Qiraj if the players did already
+        Save(team);
         if (step.advanced)
-            LOG_INFO("module", "[DungeonSim] The {} bots move on to {} after {} clear(s) of {}.",
-                TeamName(team), RaidTierName(state.tier), Cfg().RaidsClearsToAdvanceTier, run.name);
+            LOG_INFO("module", "[DungeonSim] The {} bots reach progression {} after {} clear(s) of {}.",
+                TeamName(team), state.tier, Cfg().RaidsClearsToAdvanceTier, counted);
         else
-            LOG_INFO("module", "[DungeonSim] The {} bots cleared {} ({} of {} for the next raid).",
-                TeamName(team), run.name, state.clears, Cfg().RaidsClearsToAdvanceTier);
+            LOG_INFO("module", "[DungeonSim] The {} bots cleared {} ({} of {} clears of {} for the next progression).",
+                TeamName(team), run.name, state.clears, Cfg().RaidsClearsToAdvanceTier, counted);
     }
 
     std::vector<std::string> DescribeFactionProgress()
     {
-        Load();
         std::vector<std::string> lines;
+        if (!RaidLadderApplies())
+        {
+            lines.push_back("Raid ladder: off (no individual-progression gate); every raid is open, by gear only.");
+            return lines;
+        }
         for (uint8 team : { uint8(TEAM_ALLIANCE), uint8(TEAM_HORDE) })
         {
-            FactionState s = g_factions[team];
-            if (CurrentRaidTier(s.tier) != s.tier)
-                s.clears = 0;   // the stored raid is disabled: the next one starts from zero
-            s.tier = CurrentRaidTier(s.tier);
-            lines.push_back(std::string("Raid ladder, ") + TeamName(team) + ": " + RaidTierName(s.tier) + " (" +
-                std::to_string(s.clears) + " of " + std::to_string(Cfg().RaidsClearsToAdvanceTier) +
-                " clears for the next raid)");
+            FactionState const& s = Current(team);
+            std::string line = std::string("Raid ladder, ") + TeamName(team) + ": progression " +
+                std::to_string(s.tier);
+            std::string const next = AdvancingRaidNames(s.tier);
+            if (s.tier == DsimRaid::StateBlackwing)
+                line += " (Blackwing Lair done; Ahn'Qiraj waits for the players to ring the gong)";
+            else if (next.empty())
+                line += " (the end of the classic raids)";
+            else
+            {
+                line += " (" + std::to_string(s.clears) + " of " + std::to_string(Cfg().RaidsClearsToAdvanceTier) +
+                    " clears of " + next + " for the next progression";
+                bool open = false;
+                for (uint32 mapId : DsimRaid::AdvancingRaids(s.tier))
+                    open = open || PlayersReachedState(uint8(DsimRaid::RequiredState(mapId)));
+                line += open ? ")" : "; held back by the players' progression)";
+            }
+            lines.push_back(line);
         }
         return lines;
     }

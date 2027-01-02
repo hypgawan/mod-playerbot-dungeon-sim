@@ -94,18 +94,27 @@ Then rebuild (step 2). New settings appear in the `.conf.dist` files: copy the o
 
 - **Dungeons from level 15 to 60** (`MinBotLevel`). Bots run 5-mans that match their level, routed by faction (for example
   Ragefire Chasm for the Horde, the Stockade for the Alliance). Maps disabled in the `disables` table are skipped.
-- **Real raids at level 60**: MC, Onyxia, BWL, ZG/AQ20, AQ40. A raid group of free bots of one faction (20 or 40,
+- **Real raids at level 60**: MC, Onyxia, BWL, ZG/AQ20, AQ40. Onyxia is the level-60, 40-player one of
+  mod-individual-progression (the bots' raid is put in its difficulty, as the trigger at her door does for a player);
+  without that module only the level-80 Onyxia exists, and the bots skip her. A raid group of free bots of one faction (20 or 40,
   with `Raids.TankPercent` tanks and `Raids.HealerPercent` healers) enters the instance; mod-dungeon-clear drives it
   between the bosses and playerbots' raid strategies play the fights. One raid at a time by default
   (`Raids.MaxConcurrent`). A bot is picked only when its average item level reaches the raid's
   `Raids.MinItemLevel.*` (58 for MC, 63 for BWL, 70 for AQ40...) and it is not saved to that raid this week. Naxxramas
   (which mod-dungeon-clear does not know), Upper Blackrock Spire and every raid with `Raids.Physical = 0` stay
   simulated: credited offscreen after `SimDurationMinutes`, while the bots keep playing in the world.
-- **A raid ladder per faction.** Playerbots re-levels and re-gears random bots too often for a ladder per bot, so
-  each faction climbs it: its level-60 bots raid the faction's raid, and after `Raids.ClearsToAdvanceTier` (3) full
-  clears the faction moves on to the next one. The first clear of each raid by each faction is logged, like a world
-  first. When the faction's raid is out of reach for a tank (progression gate, gear, raid save), it leads the highest
-  lower raid it can, then level-60 dungeons; those runs do not move the faction up. Bots of level 61 and above do not
+- **mod-individual-progression's ladder, per faction.** Playerbots re-levels and re-gears random bots too often for a
+  ladder per bot, so each faction climbs it. Its tier is an IP progression state, and a raid opens at the state IP
+  opens it at (MC and Onyxia at 0, BWL at 1, ZG at 3, AQ20 and AQ40 at 4, Naxxramas at 6). `Raids.ClearsToAdvanceTier`
+  (3) full clears of the raids that move a state on, as IP's boss kills do, move the faction on: MC / Onyxia to 2, BWL
+  to 3, AQ40 to 6, Naxxramas to 7. Bots never run ahead of the players: every raid still needs the players' state, and
+  Ahn'Qiraj opens for a faction that finished BWL only once the players rang the gong (the war effort is theirs).
+  A tank picks a random raid among the latest its faction opened that it can run (gear, raid save), else an earlier
+  one, then level-60 dungeons; those do not move the faction on. The first clear of each raid by each faction is
+  logged, like a world first. Without mod-individual-progression (or with `ProgressionPolicy = 0`) there are no tiers:
+  every raid is open, and the gear floors alone decide which raids a tank leads, the highest floor it meets first
+  (AQ40, BWL, AQ20, then MC / ZG). Naxxramas 40 and the level-60 Onyxia come with that module; without it, maps 533 and
+  249 hold their level-80 versions and are never picked. Bots of level 61 and above do not
   lead runs yet.
 - **A protected raider core.** Bots that took part in a raid form a core of up to `Raids.CoreSize` (50) per faction,
   kept out of playerbots' level resets and periodic re-randomizing, so what they loot stays on them and the later

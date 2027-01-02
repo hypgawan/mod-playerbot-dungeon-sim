@@ -46,6 +46,20 @@ namespace PBDSim
     // the raid into its own saved copy, or be ejected from the group's one.
     bool SavedToRaid(Player* p, uint32 mapId);
 
+    // mod-individual-progression's level-60 Onyxia (40 players, creature 301000) lives in the raid
+    // difficulty slot 2 ("10 heroic") of Onyxia's Lair, which it turns into a 40-player mode; without
+    // it, only the level-80 Onyxia of 3.3.5 is there.
+    bool VanillaOnyxiaAvailable();
+
+    // The difficulty a level-60 bot raid of `mapId` runs in: slot 2 for the vanilla Onyxia, the
+    // normal one for every other classic raid. A player's trigger at Onyxia's door sets it; bots
+    // are teleported straight in, so formation sets it on the group.
+    Difficulty RaidDifficultyFor(uint32 mapId);
+
+    // A physical raid of `mapId` is possible: mod-dungeon-clear drives it, and for Onyxia the
+    // level-60 version exists.
+    bool PhysicalRaidAvailable(uint32 mapId);
+
     // True when `p` is on `mapId` and that map is an instance.
     bool OnInstanceMap(Player* p, uint32 mapId);
 

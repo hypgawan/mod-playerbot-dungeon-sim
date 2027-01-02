@@ -127,20 +127,35 @@ int main()
     Check(PartialRaidGold(50000, 3, 0) == 0, "unknown total: nothing");
     Check(PartialRaidGold(50000, 12, 10) == 50000, "never more than the full pay");
 
-    // ---- faction ladder ----
+    // ---- faction ladder (individual-progression states) ----
     {
-        FactionStep st = AdvanceFaction(1, 0, 1, 2, 3);
-        Check(st.tier == 1 && st.clears == 1 && !st.advanced, "first MC clear counts");
-        st = AdvanceFaction(1, 2, 1, 2, 3);
-        Check(st.tier == 2 && st.clears == 0 && st.advanced, "third MC clear moves to Onyxia");
-        st = AdvanceFaction(3, 1, 1, 4, 3);
-        Check(st.tier == 3 && st.clears == 1 && !st.advanced, "a lower raid run again does not count");
-        st = AdvanceFaction(0, 0, 1, 2, 3);
-        Check(st.tier == 1 && st.clears == 1, "a tier under the first raid is the first raid");
-        st = AdvanceFaction(6, 7, 6, 6, 3);
-        Check(st.tier == 6 && st.clears == 8 && !st.advanced, "past the last stage the clears keep counting");
-        st = AdvanceFaction(1, 0, 1, 3, 0);
-        Check(st.tier == 3 && st.advanced, "0 clears to advance means 1; a disabled stage is skipped by the caller");
+        FactionStep st = AdvanceFaction(StateStart, 0, 409, 3);
+        Check(st.tier == StateStart && st.clears == 1 && !st.advanced, "first MC clear counts");
+        st = AdvanceFaction(StateStart, 1, 249, 3);
+        Check(st.tier == StateStart && st.clears == 2, "an Onyxia clear counts for the same tier");
+        st = AdvanceFaction(StateStart, 2, 249, 3);
+        Check(st.tier == StateOnyxia && st.clears == 0 && st.advanced, "third MC / Onyxia clear: BWL opens");
+        st = AdvanceFaction(StateOnyxia, 0, 409, 3);
+        Check(st.tier == StateOnyxia && st.clears == 0 && !st.advanced, "MC run again does not count at BWL");
+        st = AdvanceFaction(StateOnyxia, 2, 469, 3);
+        Check(st.tier == StateBlackwing && st.advanced, "third BWL clear: state 3");
+        st = AdvanceFaction(StateBlackwing, 0, 309, 3);
+        Check(st.tier == StateBlackwing && st.clears == 0, "ZG moves nothing, as in IP");
+        Check(OpenAhnQiraj(StateBlackwing, false) == StateBlackwing, "Ahn'Qiraj waits for the players");
+        Check(OpenAhnQiraj(StateBlackwing, true) == StatePreAQ, "the players rang the gong: AQ opens");
+        Check(OpenAhnQiraj(StateOnyxia, true) == StateOnyxia, "a faction short of BWL does not jump to AQ");
+        st = AdvanceFaction(StatePreAQ, 0, 509, 3);
+        Check(st.clears == 0, "AQ20 moves nothing, as in IP");
+        st = AdvanceFaction(StatePreAQ, 2, 531, 3);
+        Check(st.tier == StateAQ && st.advanced, "third AQ40 clear: Naxxramas opens");
+        st = AdvanceFaction(StateAQ, 0, 533, 1);
+        Check(st.tier == StateNaxx && st.advanced, "one clear to advance when configured so");
+        st = AdvanceFaction(StateNaxx, 4, 533, 3);
+        Check(st.tier == StateNaxx && !st.advanced, "past Naxxramas nothing counts");
+        st = AdvanceFaction(StateStart, 0, 409, 0);
+        Check(st.tier == StateOnyxia, "0 clears to advance means 1");
+        Check(RequiredState(469) == StateMoltenCore && RequiredState(531) == StatePreAQ &&
+            RequiredState(533) == StateAQ && RequiredState(249) == StateStart, "IP opens each raid at its state");
     }
 
     // ---- raider core ----

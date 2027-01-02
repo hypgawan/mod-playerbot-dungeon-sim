@@ -127,37 +127,108 @@ namespace DsimRaid
         return std::uint32_t(std::uint64_t(fullPay) * std::min(killed, total) / total);
     }
     // ---- the raid ladder of a faction ----
-    // Stages of the level-60 content ladder (DsimContent's Ladder(60)): 0 is the dungeon tier, raids
-    // start at 1. A faction's tier is one of these stage indexes, never under FirstRaidTier.
-    constexpr std::uint32_t FirstRaidTier = 1;
+    // A faction's raid ladder is mod-individual-progression's: its tier is an IP progression state
+    // (what has been completed), and a raid opens at the state IP opens it at. Bots never run ahead
+    // of the players: the progression gate (DsimContent) still holds every raid to the players'
+    // state, and the gates of Ahn'Qiraj (the gong and the war effort, states 4 and 5) are the
+    // players' to open.
+    enum IpState : std::uint32_t
+    {
+        StateStart = 0,        // Molten Core, Onyxia
+        StateMoltenCore = 1,   // + Blackwing Lair
+        StateOnyxia = 2,
+        StateBlackwing = 3,    // + Zul'Gurub
+        StatePreAQ = 4,        // + Ruins and Temple of Ahn'Qiraj (the gong)
+        StateAQWar = 5,
+        StateAQ = 6,           // + Naxxramas
+        StateNaxx = 7,
+    };
+
+    // The state at which IP opens a level-60 raid (0 for anything else).
+    inline std::uint32_t RequiredState(std::uint32_t mapId)
+    {
+        switch (mapId)
+        {
+            case 469: return StateMoltenCore;   // Blackwing Lair
+            case 309: return StateBlackwing;    // Zul'Gurub
+            case 509: case 531: return StatePreAQ;
+            case 533: return StateAQ;           // Naxxramas
+            default: return StateStart;         // Molten Core, Onyxia
+        }
+    }
+
+    inline bool IsLadderRaid(std::uint32_t mapId)
+    {
+        switch (mapId)
+        {
+            case 409: case 249: case 469: case 309: case 509: case 531: case 533: return true;
+            default: return false;
+        }
+    }
+
+    // The raids whose clears move a faction at `state` on, as IP's boss kills do: Molten Core and
+    // Onyxia (an Onyxia kill passes Molten Core's state too in IP), then Blackwing Lair, then the
+    // Temple of Ahn'Qiraj, then Naxxramas. Zul'Gurub and the Ruins move nothing, as in IP. Empty at
+    // StateBlackwing (the players open Ahn'Qiraj) and past Naxxramas.
+    inline std::vector<std::uint32_t> AdvancingRaids(std::uint32_t state)
+    {
+        switch (state)
+        {
+            case StateStart: case StateMoltenCore: return { 409, 249 };
+            case StateOnyxia: return { 469 };
+            case StatePreAQ: case StateAQWar: return { 531 };
+            case StateAQ: return { 533 };
+            default: return {};
+        }
+    }
+
+    // The state those clears lead to.
+    inline std::uint32_t StateAfter(std::uint32_t state)
+    {
+        switch (state)
+        {
+            case StateStart: case StateMoltenCore: return StateOnyxia;
+            case StateOnyxia: return StateBlackwing;
+            case StatePreAQ: case StateAQWar: return StateAQ;
+            case StateAQ: return StateNaxx;
+            default: return state;
+        }
+    }
 
     struct FactionStep
     {
-        std::uint32_t tier = FirstRaidTier;
+        std::uint32_t tier = StateStart;
         std::uint32_t clears = 0;
-        bool advanced = false;   // this clear moved the faction to the next tier
+        bool advanced = false;   // this clear moved the faction on
     };
 
-    // One full clear of a raid of stage `clearedTier` by the faction: counts when it is the faction's
-    // own tier (a lower raid run again does not), and moves it to `nextTier` after `clearsToAdvance`
-    // clears. `nextTier` is the caller's (it skips disabled raids); past the last stage it is the same
-    // tier, and the clears then just keep counting.
-    inline FactionStep AdvanceFaction(std::uint32_t tier, std::uint32_t clears, std::uint32_t clearedTier,
-        std::uint32_t nextTier, std::uint32_t clearsToAdvance)
+    // One full clear of raid `mapId` by a faction at `state` with `clears` clears so far: it counts
+    // when the raid moves that state on (a raid run again below it does not), and after
+    // `clearsToAdvance` (at least 1) such clears the faction moves to StateAfter.
+    inline FactionStep AdvanceFaction(std::uint32_t state, std::uint32_t clears, std::uint32_t mapId,
+        std::uint32_t clearsToAdvance)
     {
         FactionStep step;
-        step.tier = std::max(tier, FirstRaidTier);
+        step.tier = state;
         step.clears = clears;
-        if (clearedTier != step.tier)
+        std::vector<std::uint32_t> const counting = AdvancingRaids(state);
+        if (std::find(counting.begin(), counting.end(), mapId) == counting.end())
             return step;
         ++step.clears;
-        if (step.clears >= std::max<std::uint32_t>(clearsToAdvance, 1u) && nextTier > step.tier)
+        if (step.clears >= std::max<std::uint32_t>(clearsToAdvance, 1u))
         {
-            step.tier = nextTier;
+            step.tier = StateAfter(state);
             step.clears = 0;
-            step.advanced = true;
+            step.advanced = step.tier != state;
         }
         return step;
+    }
+
+    // The gates of Ahn'Qiraj: a faction that finished Blackwing Lair moves to StatePreAQ once the
+    // players have (`playersOpened`: their state reached it, or no IP progression applies).
+    inline std::uint32_t OpenAhnQiraj(std::uint32_t state, bool playersOpened)
+    {
+        return state == StateBlackwing && playersOpened ? std::uint32_t(StatePreAQ) : state;
     }
 
     // ---- the protected raider core ----

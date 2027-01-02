@@ -1,5 +1,6 @@
 #include "content/DsimContent.h"
 
+#include "Containers.h"
 #include "DatabaseEnv.h"
 #include "Field.h"
 #include "QueryResult.h"
@@ -182,8 +183,7 @@ namespace PBDSim
             // real-attunement check and the raid gear floors layered on top.
             static std::vector<ContentStage> const l60 = {
                 { false, {},          0 },
-                { true,  {409},       0 },
-                { true,  {249},       0 },
+                { true,  {409, 249},  0 },
                 { true,  {469},       7761 },
                 { true,  {309, 509},  0 },
                 { true,  {531},       0 },
@@ -206,14 +206,6 @@ namespace PBDSim
 
         // Position of this bot's tier on its ladder; past the end, the last stage. Disabled raids are
         // skipped, otherwise a bot would wait at that tier forever.
-        std::size_t StageIndex(uint32 tier, std::vector<ContentStage> const& ladder)
-        {
-            std::size_t index = std::min<std::size_t>(tier, ladder.size() - 1);
-            while (index + 1 < ladder.size() && IsStageDisabled(ladder[index]))
-                ++index;
-            return index;
-        }
-
         std::size_t StageIndex(Progression const& prog, std::vector<ContentStage> const& ladder)
         {
             std::size_t index = std::min<std::size_t>(prog.tier, ladder.size() - 1);
@@ -363,7 +355,52 @@ namespace PBDSim
 
         bool RunsPhysically(DungeonTemplate const& raid)
         {
-            return Cfg().RaidsPhysical && Cfg().RaidsMaxConcurrent > 0 && DsimRaid::PhysicalSupported(raid.mapId);
+            return Cfg().RaidsPhysical && Cfg().RaidsMaxConcurrent > 0 && PhysicalRaidAvailable(raid.mapId);
+        }
+
+        // The classic raid is really there: Naxxramas 40 and the level-60 Onyxia come with
+        // mod-individual-progression; without it, maps 533 and 249 hold their level-80 versions
+        // (level-80 loot a level-60 bot cannot use), so they are never picked.
+        bool ClassicRaidPresent(uint32 mapId)
+        {
+            if (mapId == 533)
+                return PbDsimIp::IsEnabled();
+            if (mapId == 249)
+                return VanillaOnyxiaAvailable();
+            return true;
+        }
+
+        // The raid groups a tank tries, in order, for a faction at `state`. With the ladder: the raids
+        // IP opens at each state up to `state`, the latest first. Without it: every raid, by gear floor,
+        // the highest first (raids of one floor are one group).
+        std::vector<std::vector<uint32>> RaidOrder(uint32 state)
+        {
+            static uint32 const raids[] = { 409, 249, 469, 309, 509, 531, 533 };
+            std::vector<std::vector<uint32>> order;
+            bool const ladder = RaidLadderApplies();
+            std::vector<uint32> keys;
+            for (uint32 mapId : raids)
+            {
+                if (!ClassicRaidPresent(mapId) || (ladder && DsimRaid::RequiredState(mapId) > state))
+                    continue;
+                uint32 const key = ladder ? DsimRaid::RequiredState(mapId) : RaidMinItemLevel(mapId);
+                auto const at = std::find(keys.begin(), keys.end(), key);
+                if (at == keys.end())
+                {
+                    keys.push_back(key);
+                    order.push_back({ mapId });
+                }
+                else
+                    order[std::size_t(at - keys.begin())].push_back(mapId);
+            }
+            std::vector<std::size_t> idx(order.size());
+            for (std::size_t i = 0; i < idx.size(); ++i)
+                idx[i] = i;
+            std::sort(idx.begin(), idx.end(), [&keys](std::size_t a, std::size_t b) { return keys[a] > keys[b]; });
+            std::vector<std::vector<uint32>> sorted;
+            for (std::size_t i : idx)
+                sorted.push_back(order[i]);
+            return sorted;
         }
     }
 
@@ -380,24 +417,70 @@ namespace PBDSim
         return false;
     }
 
+    namespace
+    {
+        // The raid pools of `tank`, in RaidOrder: each group's raids the tank may lead now.
+        std::vector<std::vector<DungeonTemplate>> RaidPools(Player* tank)
+        {
+            std::vector<std::vector<DungeonTemplate>> pools;
+            Progression const prog = LoadProgression(tank->GetGUID().GetCounter(), tank->GetLevel());
+            std::vector<ContentStage> const& ladder = Ladder(prog.levelCap);
+            if (ladder.size() <= 1 || tank->GetLevel() < 60)
+                return pools;
+            for (std::vector<uint32> const& maps : RaidOrder(FactionRaidTier(uint8(tank->GetTeamId()))))
+            {
+                // Each raid with its own attunement (Blackwing Lair's), so a raid sharing its gear
+                // floor is not held back by it.
+                std::vector<DungeonTemplate> pool;
+                for (uint32 mapId : maps)
+                {
+                    ContentStage one{ true, { mapId }, 0 };
+                    for (ContentStage const& stage : ladder)
+                        if (stage.isRaid && std::find(stage.mapIds.begin(), stage.mapIds.end(), mapId) != stage.mapIds.end())
+                            one.attuneQuest = stage.attuneQuest;
+                    std::vector<DungeonTemplate> const part = RaidPool(tank, one);
+                    pool.insert(pool.end(), part.begin(), part.end());
+                }
+                if (!pool.empty())
+                    pools.push_back(std::move(pool));
+            }
+            return pools;
+        }
+    }
+
+    std::vector<DungeonTemplate> PhysicalRaidChoices(Player* tank)
+    {
+        std::vector<DungeonTemplate> out;
+        for (std::vector<DungeonTemplate>& pool : RaidPools(tank))
+        {
+            Acore::Containers::RandomShuffle(pool);
+            for (DungeonTemplate const& d : pool)
+                if (RunsPhysically(d))
+                    out.push_back(d);
+        }
+        return out;
+    }
+
     bool SelectContentForBot(Player* tank, DungeonTemplate& out, ContentKind& kind)
     {
-        Progression const prog = LoadProgression(tank->GetGUID().GetCounter(), tank->GetLevel());
-        std::vector<ContentStage> const& ladder = Ladder(prog.levelCap);
-
-        // The raid of the tank's faction (DsimFactionProgress); when it is out of reach (progression
-        // gate, attunement, gear floor, raid save), the highest lower raid the tank can run. Those
-        // clears do not move the faction up, but they keep its raiders busy while they wait on the
-        // player's progression or on better gear. Only level-60 tanks pass the raids' level range.
-        std::size_t const top = ladder.size() > 1 && tank->GetLevel() >= 60
-            ? StageIndex(FactionRaidTier(uint8(tank->GetTeamId())), ladder) : 0;
-        for (std::size_t i = top + 1; top && i-- > 0;)
+        // The raids the tank's faction has opened (its individual-progression state, see
+        // DsimFactionProgress), the latest first: a random one among those IP opens at the highest
+        // state the tank can run now (progression gate, attunement, gear floor, raid save), else the
+        // ones before. Lower raids keep the raiders busy while they wait on the players or on gear.
+        // Only level-60 tanks pass the raids' level range.
+        // Without an individual-progression gate there are no tiers: the raids go by gear floor, the
+        // highest the tank is geared for first (RaidOrder).
+        for (std::vector<DungeonTemplate>& pool : RaidPools(tank))
         {
-            if (!ladder[i].isRaid)
-                continue;
-            std::vector<DungeonTemplate> const pool = RaidPool(tank, ladder[i]);
-            if (pool.empty())
-                continue;
+            // A raid that runs for real before a simulated one of the same tier (every raid but
+            // Naxxramas runs for real when Raids.Physical is on), so the formation's probe and its
+            // real pick agree.
+            std::vector<DungeonTemplate> physical;
+            for (DungeonTemplate const& d : pool)
+                if (RunsPhysically(d))
+                    physical.push_back(d);
+            if (!physical.empty())
+                pool.swap(physical);
             out = pool[urand(0, uint32(pool.size() - 1))];   // raids: both factions run them
             kind = RunsPhysically(out) ? ContentKind::Raid : ContentKind::Sim;
             return true;
@@ -444,44 +527,48 @@ namespace PBDSim
         return !ladder[current].isRaid && botLevel >= row->d.minLevel && botLevel <= row->d.maxLevel;
     }
 
-    uint32 RaidTierOfMap(uint32 mapId)
-    {
-        std::vector<ContentStage> const& ladder = Ladder(60);
-        for (std::size_t i = 0; i < ladder.size(); ++i)
-            if (ladder[i].isRaid && std::find(ladder[i].mapIds.begin(), ladder[i].mapIds.end(), mapId) !=
-                ladder[i].mapIds.end())
-                return uint32(i);
-        return 0;
-    }
-
-    uint32 CurrentRaidTier(uint32 tier)
-    {
-        return uint32(StageIndex(std::max(tier, 1u), Ladder(60)));
-    }
-
-    uint32 NextRaidTier(uint32 tier)
-    {
-        std::vector<ContentStage> const& ladder = Ladder(60);
-        std::size_t const current = StageIndex(tier, ladder);
-        if (current + 1 >= ladder.size())
-            return uint32(std::max<std::size_t>(current, tier));
-        return uint32(StageIndex(uint32(current + 1), ladder));
-    }
-
-    std::string RaidTierName(uint32 tier)
+    std::string RaidName(uint32 mapId)
     {
         EnsureTemplatesLoaded();
-        std::vector<ContentStage> const& ladder = Ladder(60);
-        std::size_t const index = StageIndex(tier, ladder);
-        std::string name;
-        for (uint32 mapId : ladder[index].mapIds)
-            for (TemplateRow const& r : g_templates)
-                if (r.isRaid && r.d.mapId == mapId)
-                {
-                    name += (name.empty() ? "" : " / ") + r.d.name;
-                    break;
-                }
-        return name.empty() ? "tier " + std::to_string(index) : name;
+        for (TemplateRow const& r : g_templates)
+            if (r.isRaid && r.d.mapId == mapId)
+                return r.d.name;
+        return "map " + std::to_string(mapId);
+    }
+
+    uint32 CurrentRaidState(uint32 state)
+    {
+        // A state whose raids are all in the `disables` table is passed, as if they were cleared.
+        for (int guard = 0; guard < 8; ++guard)
+        {
+            std::vector<uint32> const raids = DsimRaid::AdvancingRaids(state);
+            if (raids.empty() || DsimRaid::StateAfter(state) == state ||
+                std::any_of(raids.begin(), raids.end(), [](uint32 m) { return IsMapAvailable(m); }))
+                break;
+            state = DsimRaid::StateAfter(state);
+        }
+        return state;
+    }
+
+    bool RaidLadderApplies()
+    {
+        uint8 reference = 0;
+        return ReferenceProgression(reference);
+    }
+
+    bool PlayersReachedState(uint8 state)
+    {
+        uint8 reference = 0;
+        return !ReferenceProgression(reference) || reference >= state;
+    }
+
+    std::string AdvancingRaidNames(uint32 state)
+    {
+        std::string names;
+        for (uint32 mapId : DsimRaid::AdvancingRaids(state))
+            if (IsMapAvailable(mapId))
+                names += (names.empty() ? "" : " / ") + RaidName(mapId);
+        return names;
     }
 
     uint32 NextTier(Progression const& prog)

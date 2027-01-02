@@ -180,9 +180,22 @@ namespace PBDSim
 
         // Sends the bots of a real run home and disbands their group. The bots of a simulated raid stay
         // where they are: they were never grouped or moved by the run.
+        // Formation set the raid's difficulty on the group, and the group on each member; a player keeps
+        // it (it is saved with the character) and a group it later leads starts with it. Back to normal,
+        // so a bot out of the vanilla Onyxia does not open other raids in slot 2. A teleporting bot too.
+        void ResetRaidDifficulty(ObjectGuid guid)
+        {
+            Player* m = ObjectAccessor::FindConnectedPlayer(guid);
+            if (m && !IsHumanPlayer(m) && m->GetRaidDifficulty() != RAID_DIFFICULTY_10MAN_NORMAL)
+                m->SetRaidDifficulty(RAID_DIFFICULTY_10MAN_NORMAL);
+        }
+
         void ReturnAndDisband(Run& run)
         {
             ReleaseRunBots(run);   // free these bots for other activities (incl. world PvP)
+            if (run.raid)
+                for (ObjectGuid const& g : run.members)
+                    ResetRaidDifficulty(g);
             RestoreHomes(run);     // before SendHome, which reads the homebind
             if (run.mode != RUN_MODE_REAL)
                 return;
@@ -883,6 +896,7 @@ namespace PBDSim
                         run.homes.erase(std::remove_if(run.homes.begin(), run.homes.end(),
                             [r](HomeSnapshot const& h) { return h.guid == r->guid; }), run.homes.end());
                         JournalDrop(r->guid);
+                        ResetRaidDifficulty(r->guid);
                         Player* m = ObjectAccessor::FindPlayer(r->guid);
                         if (m && m->IsInWorld() && !m->IsBeingTeleported())
                         {

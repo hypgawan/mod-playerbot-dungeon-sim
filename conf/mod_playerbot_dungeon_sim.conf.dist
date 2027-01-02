@@ -210,19 +210,31 @@ PlayerbotDungeonSim.LegendaryChance = 2000
 
 #
 #   ---- raids ----
-#   Each faction climbs the raid ladder: Molten Core, Onyxia's Lair, Blackwing Lair,
-#   Zul'Gurub / Ruins of Ahn'Qiraj, Temple of Ahn'Qiraj, Naxxramas. A faction moves on
-#   after Raids.ClearsToAdvanceTier full clears of its raid (playerbots re-levels and
-#   re-gears random bots too often for a ladder per bot). The raids
+#   Each faction climbs mod-individual-progression's ladder (playerbots re-levels and
+#   re-gears random bots too often for a ladder per bot): its tier is an IP progression
+#   state, and a raid opens at the state IP opens it at (0 Molten Core and Onyxia,
+#   1 Blackwing Lair, 3 Zul'Gurub, 4 Ruins and Temple of Ahn'Qiraj, 6 Naxxramas).
+#   Raids.ClearsToAdvanceTier full clears of the raids that move a state on, as IP's
+#   boss kills do, move the faction on: Molten Core / Onyxia -> 2, Blackwing Lair -> 3,
+#   Temple of Ahn'Qiraj -> 6, Naxxramas -> 7 (Zul'Gurub and the Ruins move nothing).
+#   Bots never run ahead of the players: every raid still needs the players' state
+#   (the progression gate), and Ahn'Qiraj opens for a faction that finished Blackwing
+#   Lair only once the players rang the gong (state 4). A tank picks a random raid
+#   among the latest its faction opened that it can run. Without that module (or with
+#   ProgressionPolicy = 0) there are no tiers: every raid is open, and the gear floors
+#   below alone decide which raids a tank leads (the highest floor it meets first:
+#   AQ40, BWL, AQ20, then MC / ZG). Naxxramas 40 and the level-60 Onyxia come with
+#   that module; without it maps 533 and 249 hold level-80 versions, never picked. Onyxia runs for real only with mod-individual-progression's
+#   level-60 Onyxia (40 players): the bots' raid is put in that difficulty. The raids
 #   mod-dungeon-clear knows (all but Naxxramas) are run for real: a raid group of
 #   free bots of one faction enters the instance and dungeon-clear drives it, boss by
 #   boss; playerbots' raid strategies play the boss fights. Naxxramas, and every raid
 #   when Raids.Physical = 0, runs as an offscreen simulation instead.
 #   A level-60 bot is picked for a raid only when its average equipped item level
 #   reaches the raid's Raids.MinItemLevel.* and it is not saved to that raid this
-#   week. When its faction's raid is out of reach for a tank (progression gate, gear,
-#   save), it leads the highest lower raid it can, then level-60 dungeons; those do
-#   not move the faction up. Bots that raided form a protected core (Raids.CoreSize)
+#   week. When the latest raids are out of reach for a tank (progression gate, gear,
+#   save), it leads an earlier one, then level-60 dungeons; those do not move the
+#   faction on. Bots that raided form a protected core (Raids.CoreSize)
 #   that keeps its gear between raids, and raids draw on it first.
 #   A cleared raid pays gold and optional guaranteed upgrades, and counts for the
 #   faction's ladder. A raid that did not clear pays each bot its share of the gold
@@ -277,8 +289,10 @@ PlayerbotDungeonSim.Raids.HealerPercent = 25
 
 #
 #    PlayerbotDungeonSim.Raids.ClearsToAdvanceTier
-#        Full clears of a faction's raid before that faction moves on to the next raid
-#        of the ladder. Lower raids run again do not count.
+#        Full clears per tier: clears of the raids that move a faction's state on
+#        (Molten Core / Onyxia, Blackwing Lair, Temple of Ahn'Qiraj, Naxxramas) before the
+#        faction moves on. Raids run again below that do not count. 1 is IP's own pace
+#        (one boss kill).
 #        Default: 3
 #
 PlayerbotDungeonSim.Raids.ClearsToAdvanceTier = 3
@@ -350,13 +364,13 @@ PlayerbotDungeonSim.AnnounceLfgChat = 1
 
 #
 #    PlayerbotDungeonSim.LegendaryMinTier
-#        A level-60 bot's faction must have climbed to at least this raid tier (1 Molten
-#        Core, 2 Onyxia, 3 Blackwing Lair, 4 Zul'Gurub / AQ20, 5 AQ40, 6 Naxxramas) for
-#        the bot to be eligible for a legendary. Combined with the roll + gear + level gates, this
+#        A level-60 bot's faction must have reached at least this individual-progression
+#        state (2 Molten Core and Onyxia done, 3 Blackwing Lair done, 4 Ahn'Qiraj open,
+#        6 Ahn'Qiraj done, 7 Naxxramas done) for the bot to be eligible for a legendary. Combined with the roll + gear + level gates, this
 #        makes legendaries a payoff of long raid progression, never a leveling drop.
-#        Default: 4
+#        Default: 3
 #
-PlayerbotDungeonSim.LegendaryMinTier = 4
+PlayerbotDungeonSim.LegendaryMinTier = 3
 
 #
 #    PlayerbotDungeonSim.LegendaryMinItemLevel
@@ -494,6 +508,8 @@ PlayerbotDungeonSim.StageSeconds = 40
 #        The last value seen is remembered while the human is offline. IP's own
 #        IndividualProgression.ProgressionLimit is always honored as a ceiling.
 #        Per-map requirements live in the world table playerbot_dungeon_progression_gate.
+#        The factions' raid ladder follows the same states; with 0 (or without the
+#        module) there are no raid tiers, and the raids go by gear floor alone.
 #
 #        Default: 1
 #

@@ -38,6 +38,10 @@ namespace PBDSim
     // The raid template of `mapId`, if it exists, is enabled and passes the progression gate.
     bool FindRaidTemplate(uint32 mapId, DungeonTemplate& out);
 
+    // Every raid `tank` may lead for real now, in the order SelectContentForBot tries them (random
+    // within a tier): the formation falls back along it when a raid's roster cannot be filled.
+    std::vector<DungeonTemplate> PhysicalRaidChoices(Player* tank);
+
     enum class ContentKind : uint8
     {
         Dungeon,   // a real 5-man
@@ -58,18 +62,24 @@ namespace PBDSim
     // during the dungeon tier, a raid of the bot's tier or a later one.
     bool ClearCountsForLadder(Progression const& prog, uint8 botLevel, uint32 dungeonId);
 
-    // The stage of the level-60 ladder holding this raid map (1 Molten Core ... 6 Naxxramas), 0 for
-    // anything else.
-    uint32 RaidTierOfMap(uint32 mapId);
+    // The name of the raid template of `mapId` ("map <id>" when there is none).
+    std::string RaidName(uint32 mapId);
 
-    // `tier` as the raid stage actually run: raids in the `disables` table skipped, never under 1.
-    uint32 CurrentRaidTier(uint32 tier);
+    // A faction's individual-progression state as it really plays: a state whose advancing raids
+    // are all in the `disables` table is passed (DsimRaid::AdvancingRaids).
+    uint32 CurrentRaidState(uint32 state);
 
-    // The raid stage after `tier`, raids in the `disables` table skipped; the same tier past the end.
-    uint32 NextRaidTier(uint32 tier);
+    // The faction raid ladder only exists with an individual-progression gate (the module enabled
+    // and ProgressionPolicy not 0, see ReferenceProgression). Without it there are no tiers: every
+    // raid is open, and the gear floors (Raids.MinItemLevel.*) alone decide who raids what.
+    bool RaidLadderApplies();
 
-    // The raid names of a stage ("Zul'Gurub / Ruins of Ahn'Qiraj").
-    std::string RaidTierName(uint32 tier);
+    // The players' progression reached `state` (or no individual-progression gate applies): the
+    // reference state of the progression gate (ProgressionPolicy).
+    bool PlayersReachedState(uint8 state);
+
+    // The names of the raids that move a faction at `state` on ("Molten Core / Onyxia's Lair").
+    std::string AdvancingRaidNames(uint32 state);
 
     // The tier after this one. Raids in the `disables` table are skipped, like when content is picked.
     uint32 NextTier(Progression const& prog);

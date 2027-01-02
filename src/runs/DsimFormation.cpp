@@ -227,6 +227,10 @@ namespace PBDSim
                 group->Disband();
                 return false;
             }
+            // The instance is made in the group's raid difficulty, and a new group takes its leader's:
+            // set it for every raid (slot 2 for the vanilla Onyxia, normal otherwise).
+            if (raid)
+                group->SetRaidDifficulty(RaidDifficultyFor(dungeon.mapId));
             HoldLevelRerolls(run);       // before the city teleport: a teleporting bot is not found
             HoldRandomBotUpdates(run);   // before any AI tick: almost every recruit carries the flag
             ResetGroupedStrategies(run);
@@ -379,9 +383,20 @@ namespace PBDSim
                 // One raid at a time by default: forty bots weigh on the world thread.
                 if (PhysicalRaidsInFlight() < Cfg().RaidsMaxConcurrent)
                 {
-                    std::vector<Cand*> const chosen = BuildRaidRoster(cands, tank, content, need);
+                    std::vector<Cand*> chosen = BuildRaidRoster(cands, tank, content, need);
                     if (!chosen.empty())
                         return FormRealRun(chosen, content, 0, true);
+                    // Too few free bots for that raid: the next one down the tank may lead (a smaller
+                    // raid, a lower gear floor), before a dungeon.
+                    for (DungeonTemplate const& lower : PhysicalRaidChoices(tank->player))
+                    {
+                        if (lower.mapId == content.mapId)
+                            continue;
+                        uint8 const size = lower.groupSize ? lower.groupSize : RaidGroupSize;
+                        chosen = BuildRaidRoster(cands, tank, lower, size);
+                        if (!chosen.empty())
+                            return FormRealRun(chosen, lower, 0, true);
+                    }
                 }
                 // No raid now (one is in flight, or too few geared bots are free): this tank runs a
                 // dungeon of its level meanwhile, unless it was only moved up for the raid.
@@ -408,6 +423,8 @@ namespace PBDSim
             return "a shutdown is pending, not starting a raid.";
         if (!DsimRaid::PhysicalSupported(mapId))
             return "mod-dungeon-clear does not drive this raid.";
+        if (!PhysicalRaidAvailable(mapId))
+            return "only the level-80 Onyxia is installed (the level-60 one comes with mod-individual-progression).";
         if (!Cfg().RaidsPhysical || !Cfg().RaidsMaxConcurrent)
             return "physical raids are off (Raids.Physical, Raids.MaxConcurrent).";
         if (PhysicalRaidsInFlight() >= Cfg().RaidsMaxConcurrent)

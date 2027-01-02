@@ -1,16 +1,24 @@
 #include "common/DsimPlayerUtil.h"
 
+#include "DBCStores.h"
 #include "InstanceSaveMgr.h"
+#include "ObjectMgr.h"
 #include "Item.h"
 #include "Map.h"
 #include "Player.h"
 #include "PlayerbotAI.h"
 #include "Playerbots.h"
 
+#include "common/DsimRaid.h"
 #include "common/DsimRobust.h"
 
 namespace PBDSim
 {
+    namespace
+    {
+        constexpr uint32 MapOnyxiasLair = 249;
+    }
+
     bool IsHumanPlayer(Player* p)
     {
         return p && (!GET_PLAYERBOT_AI(p) || IsSelfBot(p));
@@ -58,12 +66,34 @@ namespace PBDSim
     {
         if (!p)
             return false;
-        // Classic raids have one difficulty; the player's raid difficulty covers the others.
-        Difficulty const difficulties[] = { REGULAR_DIFFICULTY, p->GetRaidDifficulty() };
+        // The difficulty the bots' raid runs in (slot 2 for the vanilla Onyxia), and the regular one.
+        Difficulty const difficulties[] = { REGULAR_DIFFICULTY, RaidDifficultyFor(mapId) };
         for (Difficulty d : difficulties)
             if (sInstanceSaveMgr->PlayerGetBoundInstance(p->GetGUID(), mapId, d))
                 return true;
         return false;
+    }
+
+    bool VanillaOnyxiaAvailable()
+    {
+        constexpr uint32 OnyxiaVanilla = 301000;
+        CreatureTemplate const* t = sObjectMgr->GetCreatureTemplate(OnyxiaVanilla);
+        return t && sObjectMgr->GetScriptName(t->ScriptID) == "boss_onyxia_40" &&
+            GetMapDifficultyData(MapOnyxiasLair, RAID_DIFFICULTY_10MAN_HEROIC);
+    }
+
+    Difficulty RaidDifficultyFor(uint32 mapId)
+    {
+        if (mapId == MapOnyxiasLair && VanillaOnyxiaAvailable())
+            return RAID_DIFFICULTY_10MAN_HEROIC;
+        return RAID_DIFFICULTY_10MAN_NORMAL;
+    }
+
+    bool PhysicalRaidAvailable(uint32 mapId)
+    {
+        if (!DsimRaid::PhysicalSupported(mapId))
+            return false;
+        return mapId != MapOnyxiasLair || VanillaOnyxiaAvailable();
     }
 
     bool OnInstanceMap(Player* p, uint32 mapId)
