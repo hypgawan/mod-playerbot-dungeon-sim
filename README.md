@@ -121,8 +121,9 @@ Then rebuild (step 2). New settings appear in the `.conf.dist` files: copy the o
   bot's saves each time it re-randomizes it, but the raider core is kept out of that. With `Raids.ClearsToAdvanceTier`
   3, a faction may need up to about three lockouts per tier. On a solo server that pace may feel slow: the core's
   `Rate.InstanceResetTime` (`worldserver.conf`) shortens the period for everyone, players included (the period is the
-  raid's reset time times this rate, rounded down to whole days, at least one day; `0.15` resets every raid daily, at
-  `Instance.ResetTimeHour`). Reset dates are real dates kept in `characters.instance_reset`; on a current core
+  raid's reset time times this rate, at least one day; the core does not round it to whole days, so a remainder moves
+  the reset past `Instance.ResetTimeHour`: `0.14` resets every raid daily at that hour, `0.15` daily about 1 h 12 min
+  later). Reset dates are real dates kept in `characters.instance_reset`; on a current core
   (AzerothCore PR #27949, October 2026) the resets missed while the server was down run at the next start. A new rate
   applies after each map's next scheduled reset, or at once if that table is emptied while the worldserver is stopped.
   Lowering `Raids.ClearsToAdvanceTier` is the other lever.
