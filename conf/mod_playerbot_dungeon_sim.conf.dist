@@ -334,9 +334,31 @@ PlayerbotDungeonSim.Raids.MinItemLevel.TempleOfAhnQiraj = 70
 PlayerbotDungeonSim.Raids.MinItemLevel.Naxxramas = 76
 
 #
+#    PlayerbotDungeonSim.Ubrs.Physical
+#        1: Upper Blackrock Spire (10 players, level 58-60) is run for real: a raid group
+#        of 10 free bots of one faction (Raids.TankPercent / HealerPercent make-up, at
+#        least Raids.MinRosterPercent of it) enters Blackrock Spire, and dungeon-clear
+#        clears its upper wing, Emberseer to Drakkisath. It stays in the dungeon tier
+#        (no item level floor, no lockout, not on the raid ladder) and pays like a
+#        dungeon. When too few bots are free, no UBRS is started: the tank runs a
+#        5-player dungeon instead. 0: UBRS is simulated offscreen (SimDurationMinutes).
+#        Default: 1
+#
+PlayerbotDungeonSim.Ubrs.Physical = 1
+
+#
+#    PlayerbotDungeonSim.Ubrs.MaxConcurrent
+#        Physical UBRS runs in flight at once, apart from Raids.MaxConcurrent (each also
+#        takes a MaxConcurrentRuns slot). 0: no physical UBRS.
+#        Default: 1
+#
+PlayerbotDungeonSim.Ubrs.MaxConcurrent = 1
+
+#
 #    PlayerbotDungeonSim.SimDurationMinutes
 #        Length of a simulated (offscreen) raid before its boss loot + tier credit
-#        are awarded: Naxxramas, or every raid with Raids.Physical = 0.
+#        are awarded: Naxxramas, every raid with Raids.Physical = 0, and UBRS with
+#        Ubrs.Physical = 0.
 #        Default: 30
 #
 PlayerbotDungeonSim.SimDurationMinutes = 30

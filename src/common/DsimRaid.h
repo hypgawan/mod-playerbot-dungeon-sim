@@ -27,6 +27,14 @@ namespace DsimRaid
         }
     }
 
+    // The mod-dungeon-clear wing a real run of this template clears (a DungeonWingRegistry token),
+    // or "" for the map's default. Blackrock Spire (229) holds two templates: Lower (5 players, the
+    // default wing) and Upper (10 players, wing "ubrs"), told apart by their group size.
+    inline char const* ClearWingFor(std::uint32_t mapId, std::uint32_t groupSize)
+    {
+        return mapId == 229 && groupSize > 5 ? "ubrs" : "";   // 5: a normal party
+    }
+
     // Lowest average equipped item level for a raid, by the usual rule "enter a raid with the gear of
     // the tier before it" (loot levels from Wowhead's raid overview): level-60 dungeon blues (58-63)
     // for the entry raids, Molten Core gear (66) for Blackwing Lair, Blackwing Lair gear (76) for the

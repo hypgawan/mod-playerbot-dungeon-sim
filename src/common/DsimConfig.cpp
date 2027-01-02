@@ -46,6 +46,7 @@ namespace PBDSim
             Bound("StageSeconds", s.StageSeconds, 0u, 600u);
             Bound("SimDurationMinutes", s.SimDurationMinutes, 1u, 600u);
             Bound("Raids.MaxConcurrent", s.RaidsMaxConcurrent, 0u, 5u);
+            Bound("Ubrs.MaxConcurrent", s.UbrsMaxConcurrent, 0u, 5u);
             Bound("Raids.MaxRunMinutes", s.RaidsMaxRunMinutes, 30u, 600u);
             Bound("Raids.MinRosterPercent", s.RaidsMinRosterPercent, 50u, 100u);
             Bound("Raids.TankPercent", s.RaidsTankPercent, 1u, 50u);
@@ -141,6 +142,8 @@ namespace PBDSim
         s.SimDurationMinutes = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.SimDurationMinutes", 30);
         s.RaidsPhysical = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.Raids.Physical", true);
         s.RaidsMaxConcurrent = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Raids.MaxConcurrent", 1);
+        s.UbrsPhysical = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.Ubrs.Physical", true);
+        s.UbrsMaxConcurrent = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Ubrs.MaxConcurrent", 1);
         s.RaidsMaxRunMinutes = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Raids.MaxRunMinutes", 240);
         s.RaidsMinRosterPercent = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Raids.MinRosterPercent", 90);
         s.RaidsTankPercent = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Raids.TankPercent", 10);

@@ -115,7 +115,7 @@ public:
             handler->PSendSysMessage("New runs are paused for {} s after repeated start failures "
                 "(see the worldserver log).", FormBreaker().PauseLeftMs() / 1000);
         for (Run const& r : Runs())
-            handler->PSendSysMessage("#{} {}{} - {} - {} bots - {} in state.", r.id, r.name, r.raid ? " [raid]" : "",
+            handler->PSendSysMessage("#{} {}{} - {} - {} bots - {} in state.", r.id, r.name, r.raid ? " [raid]" : r.bigParty ? " [10-man]" : "",
                 StateLabel(r.state), uint32(r.members.size()), r.stateMs / IN_MILLISECONDS);
         for (std::string const& line : DescribeFactionProgress())
             handler->PSendSysMessage("{}", line);

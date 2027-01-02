@@ -54,6 +54,8 @@ namespace PBDSim
         uint32 SimDurationMinutes = 30;        // offscreen raid "run" length before award
         bool   RaidsPhysical = true;           // raids dungeon-clear knows are run for real (else simulated)
         uint32 RaidsMaxConcurrent = 1;         // physical raids in flight at once
+        bool   UbrsPhysical = true;            // 10-player UBRS is run for real (else simulated)
+        uint32 UbrsMaxConcurrent = 1;          // physical UBRS runs in flight at once
         uint32 RaidsMaxRunMinutes = 240;       // hard cap on a physical raid
         uint32 RaidsMinRosterPercent = 90;     // share of the raid size a raid starts and carries on with
         uint32 RaidsTankPercent = 10;          // tanks of a raid roster (leader included)

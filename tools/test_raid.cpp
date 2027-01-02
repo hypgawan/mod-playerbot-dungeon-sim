@@ -4,6 +4,7 @@
 #include "common/DsimRaid.h"
 
 #include <cstdio>
+#include <string>
 #include <vector>
 
 namespace
@@ -168,6 +169,11 @@ int main()
     Check(AdmitToCore(50, 50, 66, 62) == CoreAdmission::Replace, "full, better gear: replaces the weakest");
     Check(AdmitToCore(50, 50, 62, 62) == CoreAdmission::Refuse, "full, same gear: refused");
     Check(AdmitToCore(0, 0, 80, 0) == CoreAdmission::Refuse, "core off: refused");
+
+    Check(std::string(ClearWingFor(229, 10)) == "ubrs", "UBRS: its wing");
+    Check(std::string(ClearWingFor(229, 5)).empty(), "LBRS: the default wing");
+    Check(std::string(ClearWingFor(230, 5)).empty(), "BRD: the default wing");
+    Check(std::string(ClearWingFor(409, 40)).empty(), "a raid: no wing");
 
     if (fails)
     {

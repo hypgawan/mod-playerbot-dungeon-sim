@@ -352,7 +352,7 @@ namespace PBDSim
         // Members a run needs inside to start after the entry timeout, and online to carry on.
         uint32 MinParty(Run const& run)
         {
-            return run.raid ? run.minParty : std::min<uint32>(Cfg().MinGroupSize, DefaultGroupSize);
+            return run.raid || run.bigParty ? run.minParty : std::min<uint32>(Cfg().MinGroupSize, DefaultGroupSize);
         }
 
         // The run's hard time limit: Raids.MaxRunMinutes for a physical raid, MaxRunMinutes otherwise.
@@ -421,7 +421,7 @@ namespace PBDSim
 
             if (leaderReady && (everyoneIn || (timedOut && insideAlive >= MinParty(run))))
             {
-                if (DungeonClearControl::StartAutonomousClear(leader))
+                if (DungeonClearControl::StartAutonomousClear(leader, run.wing))   // "": the map's default wing
                 {
                     run.clearStarted = true;
                     SnapshotHomes(run);

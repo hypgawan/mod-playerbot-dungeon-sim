@@ -94,6 +94,12 @@ Then rebuild (step 2). New settings appear in the `.conf.dist` files: copy the o
 
 - **Dungeons from level 15 to 60** (`MinBotLevel`). Bots run 5-mans that match their level, routed by faction (for example
   Ragefire Chasm for the Horde, the Stockade for the Alliance). Maps disabled in the `disables` table are skipped.
+- **Upper Blackrock Spire for real** (`Ubrs.Physical`): a raid group of 10 free bots of one faction, level 58 to 60,
+  with the raid make-up (`Raids.TankPercent`, `Raids.HealerPercent`, at least `Raids.MinRosterPercent` of it), enters
+  Blackrock Spire and mod-dungeon-clear clears its upper wing: the hall runes, Emberseer, the Rookery, Rend and Gyth,
+  the Beast and Drakkisath. It stays a dungeon: no item level floor, no lockout, no raid ladder, dungeon pay. One at a
+  time by default (`Ubrs.MaxConcurrent`, apart from the raids). When too few bots are free, no UBRS starts and the tank
+  runs a 5-player dungeon instead.
 - **Real raids at level 60**: MC, Onyxia, BWL, ZG/AQ20, AQ40. Onyxia is the level-60, 40-player one of
   mod-individual-progression (the bots' raid is put in its difficulty, as the trigger at her door does for a player);
   without that module only the level-80 Onyxia exists, and the bots skip her. A raid group of free bots of one faction (20 or 40,
@@ -101,8 +107,8 @@ Then rebuild (step 2). New settings appear in the `.conf.dist` files: copy the o
   between the bosses and playerbots' raid strategies play the fights. One raid at a time by default
   (`Raids.MaxConcurrent`). A bot is picked only when its average item level reaches the raid's
   `Raids.MinItemLevel.*` (58 for MC, 63 for BWL, 70 for AQ40...) and it is not saved to that raid this week. Naxxramas
-  (which mod-dungeon-clear does not know), Upper Blackrock Spire and every raid with `Raids.Physical = 0` stay
-  simulated: credited offscreen after `SimDurationMinutes`, while the bots keep playing in the world.
+  (which mod-dungeon-clear does not know), every raid with `Raids.Physical = 0` and UBRS with `Ubrs.Physical = 0`
+  stay simulated: credited offscreen after `SimDurationMinutes`, while the bots keep playing in the world.
 - **mod-individual-progression's ladder, per faction.** Playerbots re-levels and re-gears random bots too often for a
   ladder per bot, so each faction climbs it. Its tier is an IP progression state, and a raid opens at the state IP
   opens it at (MC and Onyxia at 0, BWL at 1, ZG at 3, AQ20 and AQ40 at 4, Naxxramas at 6). `Raids.ClearsToAdvanceTier`

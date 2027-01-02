@@ -489,18 +489,24 @@ namespace PBDSim
         if (!SelectDungeonForBot(tank, out))
             return false;
 
-        // Classic UBRS is a 10-player pre-raid instance. A normal Group
-        // cannot carry that roster and dungeon-clear is intentionally a
-        // 5-man driver, so use the same offscreen completion path as raids.
-        // Keeping UBRS in the dungeon tier means fresh 60s can receive its
-        // real boss-table upgrades before they unlock Molten Core.
-        kind = out.groupSize > DefaultGroupSize ? ContentKind::Sim : ContentKind::Dungeon;
+        // Classic UBRS is a 10-player pre-raid instance, kept in the dungeon tier so fresh 60s get
+        // its boss-table upgrades before Molten Core. A raid group of 10 runs it for real, in
+        // dungeon-clear's "ubrs" wing (Ubrs.Physical); otherwise it takes the offscreen path of
+        // the raids.
+        if (out.groupSize <= DefaultGroupSize)
+            kind = ContentKind::Dungeon;
+        else
+            kind = Cfg().UbrsPhysical && *DsimRaid::ClearWingFor(out.mapId, out.groupSize)
+                ? ContentKind::BigDungeon : ContentKind::Sim;
         return true;
     }
 
-    bool SelectDungeonForBot(Player* tank, DungeonTemplate& out)
+    bool SelectDungeonForBot(Player* tank, DungeonTemplate& out, bool fiveManOnly)
     {
         std::vector<DungeonTemplate> pool = LoadTemplates(tank->GetLevel(), false, {});
+        if (fiveManOnly)
+            pool.erase(std::remove_if(pool.begin(), pool.end(),
+                [](DungeonTemplate const& d) { return d.groupSize > DefaultGroupSize; }), pool.end());
         if (pool.empty())
             return false;
 

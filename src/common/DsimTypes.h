@@ -129,6 +129,8 @@ namespace PBDSim
         bool cleared = false;         // every boss was killed (the run was paid)
         bool interrupted = false;     // ended by the server, not by the party (shutdown, module disabled)
         bool raid = false;            // a physical raid (RUN_MODE_REAL, a raid group, see DsimRaid.h)
+        bool bigParty = false;        // a real run of more than 5 in a raid group that is not a raid (UBRS)
+        std::string wing;             // the dungeon-clear wing it clears ("ubrs"), "" for the map's default
         uint32 minParty = 0;          // members a raid needs inside to start and online to carry on
         std::vector<uint32> dousedRunes;   // Molten Core runes a member doused (entries, see DsimRaidScripts)
         bool cacheOpened = false;          // the raid's end-of-encounter chest was opened (DsimRaidScripts)

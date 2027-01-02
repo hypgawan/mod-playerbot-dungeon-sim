@@ -45,8 +45,9 @@ namespace PBDSim
     enum class ContentKind : uint8
     {
         Dungeon,   // a real 5-man
-        Sim,       // offscreen (Naxxramas 40, 10-player UBRS, every raid with Raids.Physical = 0)
-        Raid       // a physical raid (DsimRaid::PhysicalSupported)
+        Sim,       // offscreen (Naxxramas 40, every raid with Raids.Physical = 0, UBRS with Ubrs.Physical = 0)
+        Raid,      // a physical raid (DsimRaid::PhysicalSupported)
+        BigDungeon // a physical dungeon of more than 5 in a raid group (10-player UBRS, Ubrs.Physical)
     };
 
     // Choose the content this tank's party attempts now: its tier's raid, or the highest lower raid it
@@ -55,8 +56,8 @@ namespace PBDSim
     bool SelectContentForBot(Player* tank, DungeonTemplate& out, ContentKind& kind);
 
     // A dungeon of the tank's level (faction-routed, disables table, progression gate), 10-player UBRS
-    // included (callers check its groupSize). False if none is runnable.
-    bool SelectDungeonForBot(Player* tank, DungeonTemplate& out);
+    // included unless `fiveManOnly` (callers check its groupSize). False if none is runnable.
+    bool SelectDungeonForBot(Player* tank, DungeonTemplate& out, bool fiveManOnly = false);
 
     // True when a clear of `dungeonId` counts for this ladder position: a dungeon of the bot's level
     // during the dungeon tier, a raid of the bot's tier or a later one.

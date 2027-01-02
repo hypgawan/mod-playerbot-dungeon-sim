@@ -298,7 +298,8 @@ namespace PBDSim
             if (b.guid == run.leaderGuid)
                 leaderName = b.name;
         std::string mode = run.mode != RUN_MODE_REAL ? "simulated raid (offscreen)"
-            : run.raid ? "physical raid (min " + std::to_string(run.minParty) + " bots)" : std::string("real 5-man");
+            : run.raid ? "physical raid (min " + std::to_string(run.minParty) + " bots)"
+            : run.bigParty ? "real raid group (min " + std::to_string(run.minParty) + " bots)" : std::string("real 5-man");
         if (run.missionId)
             mode += ", guild mission #" + std::to_string(run.missionId);
         out.push_back("Mode: " + mode
