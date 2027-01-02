@@ -25,9 +25,15 @@ namespace PBDSim
     // World thread only.
     void HoldLevelRerolls(Run const& run);
 
-    // Takes a bot's name off those lists again. Names that were listed in
-    // playerbots.conf before the run stay.
+    // Takes a bot's name off those lists again, unless it is a raider of the core. Names that were
+    // listed in playerbots.conf before the run stay.
     void ReleaseLevelRerolls(ObjectGuid guid);
+
+    // The same hold for a raider of the core (DsimRaidCore), by name so an offline bot is covered.
+    // Kept through runs: the end of a run does not lift it. Called again periodically, because
+    // `.reload config` rebuilds the lists. World thread only.
+    void HoldCoreRerolls(ObjectGuid guid, std::string const& name);
+    void ReleaseCoreRerolls(ObjectGuid guid);
 
     // Called from PlayerScript::OnPlayerLevelChanged, after the core has granted the new talent
     // points and before the bot AI handles the level-up packet. From level 20, playerbots'

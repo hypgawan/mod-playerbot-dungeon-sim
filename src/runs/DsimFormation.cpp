@@ -13,9 +13,11 @@
 
 #include "common/DsimConfig.h"
 #include "common/DsimPlayerUtil.h"
+#include "common/DsimRaid.h"
 #include "common/DsimRobust.h"
 #include "common/DsimTypes.h"
 #include "content/DsimContent.h"
+#include "runs/DsimRaidCore.h"
 #include "runs/DsimRunGuards.h"
 #include "runs/DsimRunManager.h"
 #include "safety/DsimRecovery.h"
@@ -109,6 +111,41 @@ namespace PBDSim
             return chosen;
         }
 
+        // Raid roster: the tank, then tanks, healers and DPS in the Raids.TankPercent / HealerPercent
+        // make-up (DsimRaid::PickRaidRoster), every member at the raid's level, over its gear floor and
+        // not saved to it. Empty when the free bots cannot field Raids.MinRosterPercent of the raid.
+        std::vector<Cand*> BuildRaidRoster(std::vector<Cand>& cands, Cand* tank, DungeonTemplate const& raid,
+            std::size_t size)
+        {
+            uint32 const floor = RaidMinItemLevel(raid.mapId);
+            std::vector<Cand*> pool = RosterPool(cands, tank, raid.minLevel);
+            pool.erase(std::remove_if(pool.begin(), pool.end(), [&raid, floor](Cand const* c)
+            {
+                return c->ilvl < floor || SavedToRaid(c->player, raid.mapId);
+            }), pool.end());
+            // The raider core first (its bots keep their gear between raids), then the others.
+            std::stable_partition(pool.begin(), pool.end(), [](Cand const* c) { return IsCoreRaider(c->guid); });
+            std::vector<std::size_t> const picked = DsimRaid::PickRaidRoster(PoolRoles(pool), size,
+                DsimRaid::SplitRoles(size, Cfg().RaidsTankPercent, Cfg().RaidsHealerPercent),
+                DsimRaid::MinRoster(size, Cfg().RaidsMinRosterPercent));
+            if (picked.empty())
+                return {};
+            std::vector<Cand*> chosen;
+            chosen.push_back(tank);
+            for (std::size_t i : picked)
+                chosen.push_back(pool[i]);
+            return chosen;
+        }
+
+        uint32 PhysicalRaidsInFlight()
+        {
+            uint32 n = 0;
+            for (Run const& r : Runs())
+                if (r.raid && r.id != 0)
+                    ++n;
+            return n;
+        }
+
         // A free healer of the tank's team and level band exists. Sim raids need none, but every
         // band that can raid also has healers, so skipping them here costs nothing.
         bool HealerInBand(std::vector<Cand> const& cands, Cand const* tank)
@@ -138,10 +175,12 @@ namespace PBDSim
             }
         }
 
-        // A real 5-man, led by chosen.front(). `missionId`: the guild mission it carries out (0 for a
-        // random run). A mission goes straight in: no city staging, no LFG shout (its party is full
-        // and was sent by a player).
-        bool FormRealRun(std::vector<Cand*> const& chosen, DungeonTemplate const& dungeon, uint64 missionId = 0)
+        // A real 5-man, or a physical raid (`raid`), led by chosen.front(). `missionId`: the guild
+        // mission it carries out (0 for a random run). A mission or a raid goes straight in: no city
+        // staging (a mission's party is full and was sent by a player; forty bots would crowd the city),
+        // and a mission makes no LFG shout.
+        bool FormRealRun(std::vector<Cand*> const& chosen, DungeonTemplate const& dungeon, uint64 missionId = 0,
+            bool raid = false)
         {
             Player* leader = chosen.front()->player;
             if (!leader || !leader->IsInWorld() || leader->GetGroup())
@@ -154,6 +193,8 @@ namespace PBDSim
                 return false;
             }
             sGroupMgr->AddGroup(group);
+            if (raid)
+                group->ConvertToRaid();   // before the 6th member; the core lets only a raid group in
 
             Run run;
             run.id = NextRunId();
@@ -163,6 +204,9 @@ namespace PBDSim
             run.mapId = dungeon.mapId;
             run.minLevel = dungeon.minLevel;
             run.missionId = missionId;
+            run.raid = raid;
+            run.team = uint8(leader->GetTeamId());
+            run.minParty = raid ? uint32(DsimRaid::MinRoster(dungeon.groupSize, Cfg().RaidsMinRosterPercent)) : 0;
             run.leaderGuid = leader->GetGUID();
             run.members.push_back(leader->GetGUID());
 
@@ -194,12 +238,13 @@ namespace PBDSim
             // LFG), so cities look populated. Player-led groups skip staging and go
             // straight in. Falls back to ENTERING if no city stage points loaded.
             bool const botOnly = !RunHasRealPlayer(run);
-            if (!missionId && Cfg().StageInCity && botOnly && StageGroupInCity(run, leader->GetTeamId()))
+            if (!missionId && !raid && Cfg().StageInCity && botOnly && StageGroupInCity(run, leader->GetTeamId()))
                 run.state = RUN_STAGING;
             else
                 run.state = RUN_ENTERING;
 
-            Note(run, std::string(run.state == RUN_STAGING ? "Created, staging in a city (" : "Created, entering the dungeon (")
+            Note(run, std::string(run.state == RUN_STAGING ? "Created, staging in a city ("
+                    : raid ? "Created, entering the raid (" : "Created, entering the dungeon (")
                 + std::to_string(run.members.size()) + " bots)"
                 + (missionId ? ", guild mission #" + std::to_string(missionId) : std::string()));
             AddRun(run);
@@ -207,9 +252,10 @@ namespace PBDSim
             ReserveRunBots(run);
             JournalAdd(run);
             if (!missionId)
-                AnnounceLfg(leader, run.name, run.guildId != 0, uint32(run.members.size()), DefaultGroupSize);
-            LOG_INFO("module", "[DungeonSim] Real run #{} {} (map {}) - {} bots{}{}{}.",
-                run.id, run.name, run.mapId, uint32(run.members.size()),
+                AnnounceLfg(leader, run.name, run.guildId != 0, uint32(run.members.size()),
+                    raid ? dungeon.groupSize : DefaultGroupSize);
+            LOG_INFO("module", "[DungeonSim] {} #{} {} (map {}) - {} bots{}{}{}.",
+                raid ? "Physical raid" : "Real run", run.id, run.name, run.mapId, uint32(run.members.size()),
                 run.guildId ? " [guild]" : "", run.state == RUN_STAGING ? " [staging in city]" : "",
                 missionId ? " [mission #" + std::to_string(missionId) + "]" : std::string());
             return true;
@@ -224,6 +270,7 @@ namespace PBDSim
             Run run;
             run.id = NextRunId();
             run.mode = RUN_MODE_SIM;
+            run.team = uint8(leader->GetTeamId());
             run.dungeonId = raid.id;
             run.name = raid.name;
             run.mapId = raid.mapId;
@@ -273,6 +320,33 @@ namespace PBDSim
         // A few tanks in random order: one whose level band has no free healer does not stop the
         // attempt (a real run never leaves without a healer).
         Acore::Containers::RandomShuffle(tanks);
+        // While a raid can start, the first try goes to a level-60 tank (the raid level), a core raider
+        // if one is free: otherwise the few raid-level tanks among all the free tanks are rarely drawn.
+        // Only the first try, so the levelling bots keep their dungeon runs when no raid can form.
+        bool promoted = false;   // tanks[0] was moved up for a raid: it must not take a dungeon instead
+        if (Cfg().RaidsPhysical && PhysicalRaidsInFlight() < Cfg().RaidsMaxConcurrent)
+        {
+            // A tank that would really lead a raid now (gear floor, raid save, gate: SelectContentForBot),
+            // core raiders first; at most a few are checked, content selection reads the database.
+            constexpr std::size_t MaxRaidTanksChecked = 3;
+            std::vector<std::vector<Cand*>::iterator> order;
+            for (auto it = tanks.begin(); it != tanks.end(); ++it)
+                if ((*it)->level >= 60 && IsCoreRaider((*it)->guid))
+                    order.push_back(it);
+            for (auto it = tanks.begin(); it != tanks.end(); ++it)
+                if ((*it)->level >= 60 && !IsCoreRaider((*it)->guid))
+                    order.push_back(it);
+            for (std::size_t i = 0; i < order.size() && i < MaxRaidTanksChecked; ++i)
+            {
+                DungeonTemplate probe;
+                ContentKind probeKind = ContentKind::Dungeon;
+                if (!SelectContentForBot((*order[i])->player, probe, probeKind) || probeKind != ContentKind::Raid)
+                    continue;
+                std::iter_swap(tanks.begin(), order[i]);
+                promoted = true;
+                break;
+            }
+        }
         for (std::size_t t = 0; t < tanks.size() && t < MaxTanksTried; ++t)
         {
             Cand* tank = tanks[t];
@@ -280,21 +354,42 @@ namespace PBDSim
                 continue;   // checked first: content selection reads the database
 
             DungeonTemplate content;
-            bool isSim = false;
-            if (!SelectContentForBot(tank->player, content, isSim))
+            ContentKind kind = ContentKind::Dungeon;
+            if (!SelectContentForBot(tank->player, content, kind))
                 continue;
+            bool const raidTry = promoted && t == 0;
+            if (raidTry && kind != ContentKind::Raid)
+                continue;   // moved up for a raid only (its gear or save keeps it out): the next tank
 
-            uint8 const need = content.groupSize ? content.groupSize : DefaultGroupSize;
+            uint8 need = content.groupSize ? content.groupSize : DefaultGroupSize;
 
-            if (isSim)
+            if (kind == ContentKind::Sim)
             {
-                // Raids and oversized pre-raid instances (notably 10-player UBRS)
-                // run in sim: gather what of the "guild" is online, down to
+                // Naxxramas, oversized pre-raid instances (notably 10-player UBRS) and every raid with
+                // Raids.Physical = 0 run in sim: gather what of the "guild" is online, down to
                 // MinGroupSize. No teleport, so a partial roster is fine.
                 std::vector<Cand*> const chosen = BuildSimRoster(cands, tank, need);
                 if (chosen.size() < Cfg().MinGroupSize)
                     continue;
                 return FormSimRun(chosen, content);
+            }
+
+            if (kind == ContentKind::Raid)
+            {
+                // One raid at a time by default: forty bots weigh on the world thread.
+                if (PhysicalRaidsInFlight() < Cfg().RaidsMaxConcurrent)
+                {
+                    std::vector<Cand*> const chosen = BuildRaidRoster(cands, tank, content, need);
+                    if (!chosen.empty())
+                        return FormRealRun(chosen, content, 0, true);
+                }
+                // No raid now (one is in flight, or too few geared bots are free): this tank runs a
+                // dungeon of its level meanwhile, unless it was only moved up for the raid.
+                if (raidTry)
+                    continue;
+                if (!SelectDungeonForBot(tank->player, content) || content.groupSize > DefaultGroupSize)
+                    continue;   // 10-player UBRS is a sim: not the fallback
+                need = content.groupSize ? content.groupSize : DefaultGroupSize;
             }
 
             // Dungeons go in as a full tank / healer / DPS party at the dungeon's level. If the
@@ -305,6 +400,47 @@ namespace PBDSim
             return FormRealRun(chosen, content);
         }
         return false;
+    }
+
+    std::string FormRaidNow(uint32 mapId)
+    {
+        if (sWorld->IsShuttingDown())
+            return "a shutdown is pending, not starting a raid.";
+        if (!DsimRaid::PhysicalSupported(mapId))
+            return "mod-dungeon-clear does not drive this raid.";
+        if (!Cfg().RaidsPhysical || !Cfg().RaidsMaxConcurrent)
+            return "physical raids are off (Raids.Physical, Raids.MaxConcurrent).";
+        if (PhysicalRaidsInFlight() >= Cfg().RaidsMaxConcurrent)
+            return "a raid is already in flight (Raids.MaxConcurrent).";
+        DungeonTemplate raid;
+        if (!FindRaidTemplate(mapId, raid))
+            return "no template for this raid, or it is disabled or held back by the progression gate.";
+
+        std::vector<Cand> cands;
+        GatherCandidates(cands);
+        std::vector<Cand*> tanks;
+        for (Cand& c : cands)
+            if (c.tank && c.level >= raid.minLevel && c.ilvl >= RaidMinItemLevel(mapId) && !SavedToRaid(c.player, mapId))
+                tanks.push_back(&c);
+        if (tanks.empty())
+            return "no free tank at the raid's level and item level, and not saved to it.";
+        Acore::Containers::RandomShuffle(tanks);
+        std::stable_partition(tanks.begin(), tanks.end(), [](Cand const* c) { return IsCoreRaider(c->guid); });
+
+        uint8 const need = raid.groupSize ? raid.groupSize : RaidGroupSize;
+        for (std::size_t t = 0; t < tanks.size() && t < MaxTanksTried; ++t)
+        {
+            std::vector<Cand*> const chosen = BuildRaidRoster(cands, tanks[t], raid, need);
+            if (!chosen.empty() && FormRealRun(chosen, raid, 0, true))
+                return "launched run #" + std::to_string(Runs().back().id) + " " + raid.name + " (" +
+                    std::to_string(chosen.size()) + " bots).";
+        }
+        return "not enough free bots of one faction at the raid's level and item level (" +
+            std::to_string(DsimRaid::MinRoster(need, Cfg().RaidsMinRosterPercent)) + " needed, with " +
+            std::to_string(DsimRaid::SplitRoles(need, Cfg().RaidsTankPercent, Cfg().RaidsHealerPercent).tanks) +
+            " tanks and " +
+            std::to_string(DsimRaid::SplitRoles(need, Cfg().RaidsTankPercent, Cfg().RaidsHealerPercent).healers) +
+            " healers).";
     }
 
     uint64 FormMissionRun(std::vector<Player*> const& party, DungeonTemplate const& dungeon, uint64 missionId)

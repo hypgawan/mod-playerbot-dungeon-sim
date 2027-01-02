@@ -38,6 +38,14 @@ namespace PBDSim
     // `p` as a formation candidate.
     Cand MakeCand(Player* p);
 
+    // Average item level of the gear `p` wears, shirt and tabard left out (their item level says
+    // nothing about the bot's power). 0 with nothing equipped. The raid gear floor.
+    uint32 AverageGearItemLevel(Player* p);
+
+    // True when `p` is saved to an instance of this raid map (a raid lockout). Such a bot would take
+    // the raid into its own saved copy, or be ejected from the group's one.
+    bool SavedToRaid(Player* p, uint32 mapId);
+
     // True when `p` is on `mapId` and that map is an instance.
     bool OnInstanceMap(Player* p, uint32 mapId);
 

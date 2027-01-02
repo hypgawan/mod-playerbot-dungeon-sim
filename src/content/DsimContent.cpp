@@ -11,8 +11,10 @@
 
 #include "common/DsimConfig.h"
 #include "common/DsimPlayerUtil.h"
+#include "common/DsimRaid.h"
 #include "common/DsimRobust.h"
 #include "compat/IpBridge.h"
+#include "rewards/DsimFactionProgress.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -175,10 +177,9 @@ namespace PBDSim
 
         std::vector<ContentStage> const& Ladder(uint8 cap)
         {
-            // Level-60 ladder: 5-man dungeons, then the classic raid progression.
-            // Raids run in SIM mode (dungeon clear can't drive 20/40-mans); the tier
-            // itself is the progression gate ("earn your way up"), with an optional
-            // real-attunement check layered on top.
+            // Level-60 ladder: 5-man dungeons, then the classic raid progression. The
+            // tier itself is the progression gate ("earn your way up"), with an optional
+            // real-attunement check and the raid gear floors layered on top.
             static std::vector<ContentStage> const l60 = {
                 { false, {},          0 },
                 { true,  {409},       0 },
@@ -205,6 +206,14 @@ namespace PBDSim
 
         // Position of this bot's tier on its ladder; past the end, the last stage. Disabled raids are
         // skipped, otherwise a bot would wait at that tier forever.
+        std::size_t StageIndex(uint32 tier, std::vector<ContentStage> const& ladder)
+        {
+            std::size_t index = std::min<std::size_t>(tier, ladder.size() - 1);
+            while (index + 1 < ladder.size() && IsStageDisabled(ladder[index]))
+                ++index;
+            return index;
+        }
+
         std::size_t StageIndex(Progression const& prog, std::vector<ContentStage> const& ladder)
         {
             std::size_t index = std::min<std::size_t>(prog.tier, ladder.size() - 1);
@@ -335,44 +344,87 @@ namespace PBDSim
         return false;
     }
 
-    bool SelectContentForBot(Player* tank, DungeonTemplate& out, bool& isSim)
+    namespace
+    {
+        // The raids of `stage` this tank may lead now: its level, the disables table and the
+        // progression gate (LoadTemplates), its gear floor and its raid save.
+        std::vector<DungeonTemplate> RaidPool(Player* tank, ContentStage const& stage)
+        {
+            if (stage.attuneQuest && Cfg().RequireRealAttunement && !tank->GetQuestRewardStatus(stage.attuneQuest))
+                return {};
+            uint32 const ilvl = AverageGearItemLevel(tank);
+            std::vector<DungeonTemplate> pool = LoadTemplates(tank->GetLevel(), true, stage.mapIds);
+            pool.erase(std::remove_if(pool.begin(), pool.end(), [tank, ilvl](DungeonTemplate const& d)
+            {
+                return ilvl < RaidMinItemLevel(d.mapId) || SavedToRaid(tank, d.mapId);
+            }), pool.end());
+            return pool;
+        }
+
+        bool RunsPhysically(DungeonTemplate const& raid)
+        {
+            return Cfg().RaidsPhysical && Cfg().RaidsMaxConcurrent > 0 && DsimRaid::PhysicalSupported(raid.mapId);
+        }
+    }
+
+    bool FindRaidTemplate(uint32 mapId, DungeonTemplate& out)
+    {
+        EnsureTemplatesLoaded();
+        for (TemplateRow const& r : g_templates)
+        {
+            if (!r.isRaid || r.d.mapId != mapId)
+                continue;
+            out = r.d;
+            return IsMapAvailable(mapId) && IsAllowedByProgression(mapId);
+        }
+        return false;
+    }
+
+    bool SelectContentForBot(Player* tank, DungeonTemplate& out, ContentKind& kind)
     {
         Progression const prog = LoadProgression(tank->GetGUID().GetCounter(), tank->GetLevel());
         std::vector<ContentStage> const& ladder = Ladder(prog.levelCap);
-        ContentStage stage = ladder[StageIndex(prog, ladder)];
 
-        if (stage.isRaid && stage.attuneQuest && Cfg().RequireRealAttunement &&
-            !tank->GetQuestRewardStatus(stage.attuneQuest))
-            stage = ladder.front();   // not attuned -> keep running dungeons
-
-        std::vector<DungeonTemplate> pool = LoadTemplates(tank->GetLevel(), stage.isRaid, stage.mapIds);
-        isSim = stage.isRaid;
-        if (pool.empty() && stage.isRaid)
+        // The raid of the tank's faction (DsimFactionProgress); when it is out of reach (progression
+        // gate, attunement, gear floor, raid save), the highest lower raid the tank can run. Those
+        // clears do not move the faction up, but they keep its raiders busy while they wait on the
+        // player's progression or on better gear. Only level-60 tanks pass the raids' level range.
+        std::size_t const top = ladder.size() > 1 && tank->GetLevel() >= 60
+            ? StageIndex(FactionRaidTier(uint8(tank->GetTeamId())), ladder) : 0;
+        for (std::size_t i = top + 1; top && i-- > 0;)
         {
-            pool = LoadTemplates(tank->GetLevel(), false, {});   // fall back to dungeons
-            isSim = false;
+            if (!ladder[i].isRaid)
+                continue;
+            std::vector<DungeonTemplate> const pool = RaidPool(tank, ladder[i]);
+            if (pool.empty())
+                continue;
+            out = pool[urand(0, uint32(pool.size() - 1))];   // raids: both factions run them
+            kind = RunsPhysically(out) ? ContentKind::Raid : ContentKind::Sim;
+            return true;
         }
+
+        if (!SelectDungeonForBot(tank, out))
+            return false;
+
+        // Classic UBRS is a 10-player pre-raid instance. A normal Group
+        // cannot carry that roster and dungeon-clear is intentionally a
+        // 5-man driver, so use the same offscreen completion path as raids.
+        // Keeping UBRS in the dungeon tier means fresh 60s can receive its
+        // real boss-table upgrades before they unlock Molten Core.
+        kind = out.groupSize > DefaultGroupSize ? ContentKind::Sim : ContentKind::Dungeon;
+        return true;
+    }
+
+    bool SelectDungeonForBot(Player* tank, DungeonTemplate& out)
+    {
+        std::vector<DungeonTemplate> pool = LoadTemplates(tank->GetLevel(), false, {});
         if (pool.empty())
             return false;
 
-        if (!isSim)
-        {
-            // Route by faction bias for 5-mans (RFC Horde-only, DM Alliance-favored,
-            // SFK/WC Horde-favored, rest 50/50). If nothing is faction-appropriate,
-            // no dungeon this pick.
-            if (!PickDungeonByFaction(pool, tank->GetTeamId(), out))
-                return false;
-
-            // Classic UBRS is a 10-player pre-raid instance. A normal Group
-            // cannot carry that roster and dungeon-clear is intentionally a
-            // 5-man driver, so use the same offscreen completion path as raids.
-            // Keeping UBRS in the dungeon tier means fresh 60s can receive its
-            // real boss-table upgrades before they unlock Molten Core.
-            isSim = out.groupSize > DefaultGroupSize;
-            return true;
-        }
-        out = pool[urand(0, uint32(pool.size() - 1))];   // raids: both factions run them
-        return true;
+        // Route by faction bias for 5-mans (RFC Horde-only, DM Alliance-favored,
+        // SFK/WC Horde-favored, rest 50/50). If nothing is faction-appropriate,
+        // no dungeon this pick.
+        return PickDungeonByFaction(pool, tank->GetTeamId(), out);
     }
 
     bool ClearCountsForLadder(Progression const& prog, uint8 botLevel, uint32 dungeonId)
@@ -383,15 +435,53 @@ namespace PBDSim
         if (row == g_templates.end())
             return false;
 
+        // Raids move the faction up (DsimFactionProgress), not the bot: playerbots re-levels and
+        // re-gears random bots too often for a per-bot raid ladder to hold.
+        if (row->isRaid)
+            return false;
         std::vector<ContentStage> const& ladder = Ladder(prog.levelCap);
         std::size_t const current = StageIndex(prog, ladder);
-        if (!row->isRaid)
-            return !ladder[current].isRaid && botLevel >= row->d.minLevel && botLevel <= row->d.maxLevel;
+        return !ladder[current].isRaid && botLevel >= row->d.minLevel && botLevel <= row->d.maxLevel;
+    }
 
-        return std::any_of(ladder.begin() + current, ladder.end(), [row](ContentStage const& stage)
-        {
-            return std::find(stage.mapIds.begin(), stage.mapIds.end(), row->d.mapId) != stage.mapIds.end();
-        });
+    uint32 RaidTierOfMap(uint32 mapId)
+    {
+        std::vector<ContentStage> const& ladder = Ladder(60);
+        for (std::size_t i = 0; i < ladder.size(); ++i)
+            if (ladder[i].isRaid && std::find(ladder[i].mapIds.begin(), ladder[i].mapIds.end(), mapId) !=
+                ladder[i].mapIds.end())
+                return uint32(i);
+        return 0;
+    }
+
+    uint32 CurrentRaidTier(uint32 tier)
+    {
+        return uint32(StageIndex(std::max(tier, 1u), Ladder(60)));
+    }
+
+    uint32 NextRaidTier(uint32 tier)
+    {
+        std::vector<ContentStage> const& ladder = Ladder(60);
+        std::size_t const current = StageIndex(tier, ladder);
+        if (current + 1 >= ladder.size())
+            return uint32(std::max<std::size_t>(current, tier));
+        return uint32(StageIndex(uint32(current + 1), ladder));
+    }
+
+    std::string RaidTierName(uint32 tier)
+    {
+        EnsureTemplatesLoaded();
+        std::vector<ContentStage> const& ladder = Ladder(60);
+        std::size_t const index = StageIndex(tier, ladder);
+        std::string name;
+        for (uint32 mapId : ladder[index].mapIds)
+            for (TemplateRow const& r : g_templates)
+                if (r.isRaid && r.d.mapId == mapId)
+                {
+                    name += (name.empty() ? "" : " / ") + r.d.name;
+                    break;
+                }
+        return name.empty() ? "tier " + std::to_string(index) : name;
     }
 
     uint32 NextTier(Progression const& prog)

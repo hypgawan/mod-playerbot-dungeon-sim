@@ -24,6 +24,10 @@ namespace PBDSim
     // Pays every eligible member of a run that cleared its instance (or of a finished raid sim).
     void AwardRun(Run const& run);
 
+    // Pays every eligible member of a physical raid that did not clear: its share of AwardGoldCopper
+    // for the bosses killed (DsimRaid::PartialRaidGold). No items, no tier credit.
+    void AwardRaidBosses(Run const& run);
+
     // Pays one bot back from a timed guild mission (dispatched by an older version of the module).
     // False when the bot is not eligible for bonus gear.
     bool AwardGuildMissionMember(GuildMission const& mission, Player* bot);

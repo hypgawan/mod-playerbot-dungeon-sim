@@ -11,6 +11,7 @@
 #include "rewards/DsimLoot.h"
 #include "runs/DsimRunGuards.h"
 #include "runs/DsimRunManager.h"
+#include "safety/DsimRecovery.h"
 #include "scripts/DsimScripts.h"
 
 // Separate personal-loot lane for prefixed-account support bots participating in
@@ -57,7 +58,10 @@ public:
     {
         // Core summons (spell/meeting stone accept, .summon, .groupsummon) pass the summoner.
         Player* summoner = target ? target->ToPlayer() : nullptr;
-        return !PBDSim::VetoTeleportOut(player, mapid, x, y, z, summoner);
+        if (PBDSim::VetoTeleportOut(player, mapid, x, y, z, summoner))
+            return false;
+        PBDSim::NoteDungeonEntry(player, mapid);
+        return true;
     }
 };
 

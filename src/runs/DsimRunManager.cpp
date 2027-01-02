@@ -19,8 +19,12 @@
 #include "compat/BotActivityRegistry.h"
 #include "missions/DsimGuildMissions.h"
 #include "monitoring/DsimMonitor.h"
+#include "rewards/DsimFactionProgress.h"
 #include "rewards/DsimLoot.h"
+#include "runs/DsimRaidCore.h"
+#include "runs/DsimRaidScripts.h"
 #include "runs/DsimRunGuards.h"
+#include "safety/DsimRecovery.h"
 #include "safety/DsimSafety.h"
 #include "social/DsimSocial.h"
 
@@ -332,9 +336,16 @@ namespace PBDSim
         }
 
         // The smallest party a dungeon run goes on with. MinGroupSize may be higher, for raid sims.
-        uint32 MinDungeonParty()
+        // Members a run needs inside to start after the entry timeout, and online to carry on.
+        uint32 MinParty(Run const& run)
         {
-            return std::min<uint32>(Cfg().MinGroupSize, DefaultGroupSize);
+            return run.raid ? run.minParty : std::min<uint32>(Cfg().MinGroupSize, DefaultGroupSize);
+        }
+
+        // The run's hard time limit: Raids.MaxRunMinutes for a physical raid, MaxRunMinutes otherwise.
+        uint64 RunLimitMs(Run const& run)
+        {
+            return uint64(run.raid ? Cfg().RaidsMaxRunMinutes : Cfg().MaxRunMinutes) * MINUTE * IN_MILLISECONDS;
         }
 
         void AdvanceEntering(Run& run, Player* leader)
@@ -395,7 +406,7 @@ namespace PBDSim
             bool const leaderReady =
                 leader && leader->IsInWorld() && !leader->IsBeingTeleported();
 
-            if (leaderReady && (everyoneIn || (timedOut && insideAlive >= MinDungeonParty())))
+            if (leaderReady && (everyoneIn || (timedOut && insideAlive >= MinParty(run))))
             {
                 if (DungeonClearControl::StartAutonomousClear(leader))
                 {
@@ -431,6 +442,26 @@ namespace PBDSim
         {
             // One last read: the final boss may have died since the previous sample.
             SampleClear(run, leader);
+            // dungeon-clear's count can miss a boss (Majordomo is defeated without dying, and the
+            // last kill can land after its last sample): the instance script's record decides then.
+            if (run.clearStarted && run.bossesTotal > 0 && run.bossesKilled > 0 &&
+                !DsimRobust::RunCleared(run.bossesKilled, run.bossesTotal))
+            {
+                for (ObjectGuid const& g : run.members)
+                {
+                    Player* m = ObjectAccessor::FindPlayer(g);
+                    if (!m || !OnInstanceMap(m, run.mapId) || !InstanceFullyCleared(m))
+                        continue;
+                    if (leader && OnInstanceMap(leader, run.mapId) && !SameInstance(m, leader))
+                        continue;   // another copy of the map
+                    Note(run, "The instance reports every encounter done (dungeon-clear counted " +
+                        std::to_string(run.bossesKilled) + " of " + std::to_string(run.bossesTotal) + ")");
+                    LOG_INFO("module", "[DungeonSim] Run #{} {}: instance fully cleared, dungeon-clear counted {} of {} bosses.",
+                        run.id, run.name, run.bossesKilled, run.bossesTotal);
+                    run.bossesKilled = run.bossesTotal;
+                    break;
+                }
+            }
             // Only a fully cleared instance is paid. A run that ended any other way (wipe, timeout,
             // clear stopped) gets nothing; the outcome says why.
             if (run.clearStarted)
@@ -439,6 +470,14 @@ namespace PBDSim
                 {
                     run.cleared = true;
                     AwardRun(run);
+                    if (run.raid)
+                        OnRaidCleared(run);   // the faction's raid ladder
+                }
+                else if (run.raid && run.bossesKilled > 0)
+                {
+                    AwardRaidBosses(run);   // gold for the bosses killed, no tier credit
+                    Note(run, "Partly paid: " + std::to_string(run.bossesKilled) + " of " +
+                        std::to_string(run.bossesTotal) + " bosses killed");
                 }
                 else
                     Note(run, "No rewards: not every boss was killed");
@@ -547,7 +586,7 @@ namespace PBDSim
             }
             if (DsimRobust::RunCleared(run.bossesKilled, run.bossesTotal))
                 return false;
-            if (run.stateMs > Cfg().MaxRunMinutes * MINUTE * IN_MILLISECONDS)
+            if (run.stateMs > RunLimitMs(run))
                 return false;   // out of time anyway: the normal (timed out) end
             if (inside.found == 0 || inside.alive == inside.found)
                 return false;   // stopped with nobody dead: the normal end
@@ -635,6 +674,11 @@ namespace PBDSim
                         if (HandleWipe(run, leader, inside))
                             return;
                         RescueStuckMembers(run, ClearSampleMs, inside.alive < inside.found);
+                        if (run.raid && AllBotRun(run))
+                        {
+                            DouseFirelordRunes(run, inside.ref);
+                            OpenFirelordCache(run, inside.ref);
+                        }
                         TryStallRecovery(run, inside);
                     }
                     else if (HandleClearStopped(run, inside) && run.state != RUN_CLEARING)
@@ -645,7 +689,7 @@ namespace PBDSim
                 return;   // revived; the clear resumes on the next sample
             run.progressMs += diff;
             bool const active = run.clearActive;
-            bool const timedOut = run.stateMs > Cfg().MaxRunMinutes * MINUTE * IN_MILLISECONDS;
+            bool const timedOut = run.stateMs > RunLimitMs(run);
 
             // Broken-run checks (only while the clear is otherwise healthy). Both end the run through
             // the normal path, so bots are recalled and the run is archived with the reason.
@@ -658,7 +702,7 @@ namespace PBDSim
                     if (m && m->IsInWorld())
                         ++online;
                 }
-                run.membersLostMs = DsimRobust::MembersLost(online, MinDungeonParty()) ? run.membersLostMs + diff : 0;
+                run.membersLostMs = DsimRobust::MembersLost(online, MinParty(run)) ? run.membersLostMs + diff : 0;
                 if (run.membersLostMs >= MembersGraceMs)
                 {
                     LOG_WARN("module", "[DungeonSim] Run #{} {}: only {} member(s) left online; ending it.",
@@ -697,6 +741,7 @@ namespace PBDSim
             if (run.stateMs > Cfg().SimDurationMinutes * MINUTE * IN_MILLISECONDS)
             {
                 AwardRun(run);
+                OnRaidCleared(run);   // the faction's raid ladder (UBRS is not on it)
                 LOG_INFO("module", "[DungeonSim] Sim raid #{} {} completed; awarded.",
                     run.id, run.name);
                 EndRun(run, "Completed (rewards awarded)");
@@ -710,6 +755,8 @@ namespace PBDSim
             // reads who is still in it to record who was paid.
             if (run.missionId)
                 OnMissionRunEnded(run);
+            if (run.raid)
+                OnRaidEnded(run);   // the raider core; reads who is still in the world
             ReturnAndDisband(run);
             run.id = 0;  // flag for removal by the caller
         }
@@ -749,8 +796,8 @@ namespace PBDSim
         // bots at another level, with new gear and a random spec, even in an all-bot group inside a
         // dungeon (QueueLevelReroll). A 5-man left with members far
         // under the dungeon's level, or without a tank or a healer, only wipes until the wipe limit:
-        // the run ends at once. A sim run is offscreen: it drops the members under the level (an
-        // unfit leader ends it). A run with a real player only gets notes: the player decides.
+        // the run ends at once. A sim run or a physical raid drops the members under the level (an
+        // unfit leader ends it); a raid sends them home, and ends when too few are left (MinParty). A run with a real player only gets notes: the player decides.
         void ApplyLevelRerolls()
         {
             std::vector<LevelReroll> const rerolls = TakeLevelRerolls();
@@ -783,7 +830,7 @@ namespace PBDSim
                     continue;   // the player's party: never ended for this
                 }
 
-                if (run.mode == RUN_MODE_SIM)
+                if (run.mode == RUN_MODE_SIM || run.raid)
                 {
                     if (unfit.empty())
                         continue;
@@ -805,6 +852,43 @@ namespace PBDSim
                             run.members.end());
                         BotActivity::Release(r->guid.GetCounter());
                         ReleaseLevelRerolls(r->guid);
+                        if (!run.raid)
+                            continue;
+                        // A physical raid carries on without it: out of the group (by guid, so a bot
+                        // mid-teleport or offline is removed too; the recovery sweep would otherwise
+                        // disband the raid's group over it), out of the journal and the homebind
+                        // restore, and home.
+                        // The raid's group, through the members left (connected players, so a bot
+                        // mid-teleport still counts); else the dropped bot's own group, unless a real
+                        // player is in it (then it is not the raid's).
+                        Group* raidGroup = nullptr;
+                        for (std::size_t i = 0; !raidGroup && i < run.members.size(); ++i)
+                        {
+                            Player* other = ObjectAccessor::FindConnectedPlayer(run.members[i]);
+                            Group* group = other ? other->GetGroup() : nullptr;
+                            if (group && group->IsMember(r->guid))
+                                raidGroup = group;
+                        }
+                        Player* self = raidGroup ? nullptr : ObjectAccessor::FindConnectedPlayer(r->guid);
+                        if (Group* own = self ? self->GetGroup() : nullptr)
+                        {
+                            bool human = false;
+                            for (GroupReference* ref = own->GetFirstMember(); ref; ref = ref->next())
+                                human = human || IsHumanPlayer(ref->GetSource());
+                            if (!human)
+                                raidGroup = own;
+                        }
+                        if (raidGroup && raidGroup->IsMember(r->guid))
+                            raidGroup->RemoveMember(r->guid);
+                        run.homes.erase(std::remove_if(run.homes.begin(), run.homes.end(),
+                            [r](HomeSnapshot const& h) { return h.guid == r->guid; }), run.homes.end());
+                        JournalDrop(r->guid);
+                        Player* m = ObjectAccessor::FindPlayer(r->guid);
+                        if (m && m->IsInWorld() && !m->IsBeingTeleported())
+                        {
+                            ReviveForReturn(m);
+                            SendHome(m);
+                        }
                     }
                     Note(run, "Dropped, under the raid's level now: " + dropped);
                     continue;

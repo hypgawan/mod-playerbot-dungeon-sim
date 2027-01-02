@@ -13,7 +13,9 @@
 #include "missions/DsimMissionState.h"
 #include "monitoring/DsimMonitor.h"
 #include "monitoring/DsimMonitorUtil.h"
+#include "rewards/DsimFactionProgress.h"
 #include "runs/DsimFormation.h"
+#include "runs/DsimRaidCore.h"
 #include "runs/DsimRunManager.h"
 #include "safety/DsimRecovery.h"
 #include "scripts/DsimMissionCommands.h"
@@ -107,8 +109,11 @@ public:
             handler->PSendSysMessage("New runs are paused for {} s after repeated start failures "
                 "(see the worldserver log).", FormBreaker().PauseLeftMs() / 1000);
         for (Run const& r : Runs())
-            handler->PSendSysMessage("#{} {} - {} - {} bots - {} in state.",
-                r.id, r.name, StateLabel(r.state), uint32(r.members.size()), r.stateMs / IN_MILLISECONDS);
+            handler->PSendSysMessage("#{} {}{} - {} - {} bots - {} in state.", r.id, r.name, r.raid ? " [raid]" : "",
+                StateLabel(r.state), uint32(r.members.size()), r.stateMs / IN_MILLISECONDS);
+        for (std::string const& line : DescribeFactionProgress())
+            handler->PSendSysMessage("{}", line);
+        handler->PSendSysMessage("{}", DescribeRaidCore());
 
         if (!FinishedRuns().empty())
         {
@@ -177,11 +182,30 @@ public:
         return true;
     }
 
-    static bool HandleStart(ChatHandler* handler)
+    // .dngsim start                 try to form one run, as the formation tick does
+    // .dngsim start raid <raid>     form a physical raid now (mc, ony, bwl, zg, aq20, aq40)
+    static bool HandleStart(ChatHandler* handler, Optional<std::string> what, Optional<std::string> raidKey)
     {
         if (sWorld->IsShuttingDown())
         {
             handler->SendSysMessage("DungeonSim: a shutdown is pending, not starting a run.");
+            return true;
+        }
+        if (what && !what->empty())
+        {
+            static std::pair<char const*, uint32> const raids[] = {
+                { "mc", 409 }, { "ony", 249 }, { "bwl", 469 }, { "zg", 309 }, { "aq20", 509 }, { "aq40", 531 } };
+            uint32 mapId = 0;
+            if (*what == "raid" && raidKey)
+                for (auto const& [key, map] : raids)
+                    if (*raidKey == key)
+                        mapId = map;
+            if (!mapId)
+            {
+                handler->SendSysMessage("Usage: .dngsim start [raid mc|ony|bwl|zg|aq20|aq40]");
+                return true;
+            }
+            handler->PSendSysMessage("DungeonSim: {}", FormRaidNow(mapId));
             return true;
         }
         if (TryFormRun())

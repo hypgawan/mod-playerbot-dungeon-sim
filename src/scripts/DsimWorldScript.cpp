@@ -9,6 +9,7 @@
 #include "common/DsimConfig.h"
 #include "missions/DsimGuildMissions.h"
 #include "runs/DsimFormation.h"
+#include "runs/DsimRaidCore.h"
 #include "runs/DsimRunManager.h"
 #include "safety/DsimRecovery.h"
 #include "safety/DsimSafety.h"
@@ -43,6 +44,9 @@ public:
         // Recovery runs even when the module is disabled: bots left in a dungeon by an earlier
         // session must still be brought out.
         UpdateRecovery(diff);
+        // The raider core keeps its bots out of playerbots' resets from the start, before its first
+        // bracket pass; it also lets them go when the module is off (Raids.CoreSize = 0).
+        TickRaidCore(diff);
 
         if (!Cfg().Enable)
         {
@@ -98,7 +102,11 @@ private:
     {
         uint64 const strayWindowMs = uint64(Cfg().StrayWindowMinutes) * 60u * 1000u;
         if (_sinceStartMs < strayWindowMs)
+        {
             _sinceStartMs += diff;
+            if (_sinceStartMs >= strayWindowMs)
+                CloseStrayWindow();
+        }
         if (!Cfg().RecoveryEnable)
             return;
         _recoveryMs += diff;

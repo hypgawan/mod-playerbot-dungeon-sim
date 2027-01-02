@@ -193,8 +193,9 @@ PlayerbotDungeonSim.AwardGoldCopper = 50000
 
 #
 #    PlayerbotDungeonSim.ClearsToAdvanceTier
-#        Completed runs in the current content tier before the next unlocks. Runs and
-#        missions below the bot's tier or outside its level range do not count.
+#        Full dungeon clears of its level a bot needs to finish the dungeon tier (runs
+#        and missions outside its level range do not count). Raids do not move a bot:
+#        each faction has its own raid ladder (Raids.ClearsToAdvanceTier).
 #        Default: 8
 #
 PlayerbotDungeonSim.ClearsToAdvanceTier = 8
@@ -208,14 +209,120 @@ PlayerbotDungeonSim.ClearsToAdvanceTier = 8
 PlayerbotDungeonSim.LegendaryChance = 2000
 
 #
-#   ---- raids / sim mode ----
+#   ---- raids ----
+#   Each faction climbs the raid ladder: Molten Core, Onyxia's Lair, Blackwing Lair,
+#   Zul'Gurub / Ruins of Ahn'Qiraj, Temple of Ahn'Qiraj, Naxxramas. A faction moves on
+#   after Raids.ClearsToAdvanceTier full clears of its raid (playerbots re-levels and
+#   re-gears random bots too often for a ladder per bot). The raids
+#   mod-dungeon-clear knows (all but Naxxramas) are run for real: a raid group of
+#   free bots of one faction enters the instance and dungeon-clear drives it, boss by
+#   boss; playerbots' raid strategies play the boss fights. Naxxramas, and every raid
+#   when Raids.Physical = 0, runs as an offscreen simulation instead.
+#   A level-60 bot is picked for a raid only when its average equipped item level
+#   reaches the raid's Raids.MinItemLevel.* and it is not saved to that raid this
+#   week. When its faction's raid is out of reach for a tank (progression gate, gear,
+#   save), it leads the highest lower raid it can, then level-60 dungeons; those do
+#   not move the faction up. Bots that raided form a protected core (Raids.CoreSize)
+#   that keeps its gear between raids, and raids draw on it first.
+#   A cleared raid pays gold and optional guaranteed upgrades, and counts for the
+#   faction's ladder. A raid that did not clear pays each bot its share of the gold
+#   for the bosses killed. `.dngsim start raid <mc|ony|bwl|zg|aq20|aq40>` forms one
+#   at once (GM).
+#   Molten Core with mod-individual-progression (IndividualProgression.MoltenCore.
+#   ManualRuneHandling = 1): after each boss, a bot of the raid douses its Rune of
+#   the Firelord, or Majordomo Executus would never come. Only runs of this module do
+#   that: a raid you lead yourself is left to you.
 #
 
 #
+#    PlayerbotDungeonSim.Raids.Physical
+#        1: raids mod-dungeon-clear knows are run for real. 0: every raid is simulated.
+#        Default: 1
+#
+PlayerbotDungeonSim.Raids.Physical = 1
+
+#
+#    PlayerbotDungeonSim.Raids.MaxConcurrent
+#        Physical raids in flight at once (each also takes a MaxConcurrentRuns slot).
+#        A 40-man raid weighs on the world thread; raise with care. 0: no physical raid.
+#        Default: 1
+#
+PlayerbotDungeonSim.Raids.MaxConcurrent = 1
+
+#
+#    PlayerbotDungeonSim.Raids.MaxRunMinutes
+#        Hard cap on a physical raid, in minutes (30-600). MaxRunMinutes is for dungeons.
+#        Default: 240
+#
+PlayerbotDungeonSim.Raids.MaxRunMinutes = 240
+
+#
+#    PlayerbotDungeonSim.Raids.MinRosterPercent
+#        Share of the raid size (20 or 40) a raid needs to start, and keeps to carry on
+#        (50-100). With 90, a 40-man leaves with 36 bots or more.
+#        Default: 90
+#
+PlayerbotDungeonSim.Raids.MinRosterPercent = 90
+
+#
+#    PlayerbotDungeonSim.Raids.TankPercent
+#    PlayerbotDungeonSim.Raids.HealerPercent
+#        Tanks (the leader included) and healers of a raid roster, in percent of its
+#        size; the rest are DPS. 10 / 25: 4 tanks and 10 healers in a 40-man, 2 and 5
+#        in a 20-man. A raid leaves only with its full count of both.
+#        Default: 10, 25
+#
+PlayerbotDungeonSim.Raids.TankPercent = 10
+PlayerbotDungeonSim.Raids.HealerPercent = 25
+
+#
+#    PlayerbotDungeonSim.Raids.ClearsToAdvanceTier
+#        Full clears of a faction's raid before that faction moves on to the next raid
+#        of the ladder. Lower raids run again do not count.
+#        Default: 3
+#
+PlayerbotDungeonSim.Raids.ClearsToAdvanceTier = 3
+
+#
+#    PlayerbotDungeonSim.Raids.CoreSize
+#        Raiders per faction kept out of playerbots' level resets (LevelBrackets,
+#        ResetBotLevel) and of its periodic re-randomizing, so they keep what they loot.
+#        A bot joins after a physical raid while there is room, or in place of the
+#        raider with the weakest gear. Those bots stay at level 60: playerbots balances
+#        its brackets with the others. 0: no core.
+#        Default: 50
+#
+PlayerbotDungeonSim.Raids.CoreSize = 50
+
+#
+#    PlayerbotDungeonSim.Raids.CoreIdleDays
+#        A raider of the core with no raid for this many days leaves it (and playerbots
+#        may reset it again). 0: never.
+#        Default: 7
+#
+PlayerbotDungeonSim.Raids.CoreIdleDays = 7
+
+#
+#    PlayerbotDungeonSim.Raids.MinItemLevel.*
+#        Lowest average equipped item level for each raid (the tank choosing the raid
+#        and every bot picked for it). The defaults follow "enter a raid with the gear
+#        of the tier before it": level-60 dungeon blues for the entry raids, Molten
+#        Core gear for Blackwing Lair, Blackwing Lair gear for the Temple, Temple gear
+#        for Naxxramas. 0: no floor.
+#        Default: 58, 58, 58, 60, 63, 70, 76
+#
+PlayerbotDungeonSim.Raids.MinItemLevel.MoltenCore = 58
+PlayerbotDungeonSim.Raids.MinItemLevel.Onyxia = 58
+PlayerbotDungeonSim.Raids.MinItemLevel.ZulGurub = 58
+PlayerbotDungeonSim.Raids.MinItemLevel.RuinsOfAhnQiraj = 60
+PlayerbotDungeonSim.Raids.MinItemLevel.BlackwingLair = 63
+PlayerbotDungeonSim.Raids.MinItemLevel.TempleOfAhnQiraj = 70
+PlayerbotDungeonSim.Raids.MinItemLevel.Naxxramas = 76
+
+#
 #    PlayerbotDungeonSim.SimDurationMinutes
-#        Length of an offscreen raid "run" before its boss loot + tier credit are
-#        awarded. Raids (20/40-man) can't be physically driven by dungeon clear,
-#        so they progress in sim mode.
+#        Length of a simulated (offscreen) raid before its boss loot + tier credit
+#        are awarded: Naxxramas, or every raid with Raids.Physical = 0.
 #        Default: 30
 #
 PlayerbotDungeonSim.SimDurationMinutes = 30
@@ -243,8 +350,9 @@ PlayerbotDungeonSim.AnnounceLfgChat = 1
 
 #
 #    PlayerbotDungeonSim.LegendaryMinTier
-#        A bot must have climbed to at least this raid tier (see the ladder) to be
-#        eligible for a legendary. Combined with the roll + gear + level gates, this
+#        A level-60 bot's faction must have climbed to at least this raid tier (1 Molten
+#        Core, 2 Onyxia, 3 Blackwing Lair, 4 Zul'Gurub / AQ20, 5 AQ40, 6 Naxxramas) for
+#        the bot to be eligible for a legendary. Combined with the roll + gear + level gates, this
 #        makes legendaries a payoff of long raid progression, never a leveling drop.
 #        Default: 4
 #

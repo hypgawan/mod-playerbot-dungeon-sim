@@ -38,13 +38,16 @@ namespace PBDSim
         std::mutex g_rerollMutex;
         std::vector<LevelReroll> g_rerolls;   // guarded by g_rerollMutex
 
-        // A run bot kept out of playerbots' re-leveling. The flags say which lists this module added
-        // the name to, so a name already listed in playerbots.conf stays there.
+        // A bot kept out of playerbots' re-leveling, for a run or as a raider of the core (or both).
+        // inBrackets / inReset say which lists this module added the name to, so a name already
+        // listed in playerbots.conf stays there.
         struct LevelHold
         {
             std::string name;
             bool inBrackets = false;
             bool inReset = false;
+            bool byRun = false;
+            bool byCore = false;
         };
         std::unordered_map<ObjectGuid, LevelHold> g_levelHolds;
 
@@ -60,6 +63,30 @@ namespace PBDSim
         {
             if (added)
                 names.erase(std::remove(names.begin(), names.end(), name), names.end());
+        }
+
+        void ApplyLevelHold(ObjectGuid guid, std::string const& name, bool core)
+        {
+            LevelHold& hold = g_levelHolds[guid];
+            hold.name = name;
+            (core ? hold.byCore : hold.byRun) = true;
+            AddName(sPlayerbotAIConfig.LevelBracketsExcludeNames, hold.name, hold.inBrackets);
+            AddName(sPlayerbotAIConfig.ResetBotLevelExcludeNames, hold.name, hold.inReset);
+        }
+
+        // Drops one reason; the names come off the lists once no reason is left.
+        void DropLevelHold(ObjectGuid guid, bool core)
+        {
+            auto const it = g_levelHolds.find(guid);
+            if (it == g_levelHolds.end())
+                return;
+            LevelHold& hold = it->second;
+            (core ? hold.byCore : hold.byRun) = false;
+            if (hold.byRun || hold.byCore)
+                return;
+            RemoveName(sPlayerbotAIConfig.LevelBracketsExcludeNames, hold.name, hold.inBrackets);
+            RemoveName(sPlayerbotAIConfig.ResetBotLevelExcludeNames, hold.name, hold.inReset);
+            g_levelHolds.erase(it);
         }
 
         constexpr uint32 SpellSpiritOfRedemption = 27827;   // must come off before a resurrection
@@ -161,22 +188,24 @@ namespace PBDSim
             Player* m = ObjectAccessor::FindPlayer(g);
             if (!m || IsHumanPlayer(m))
                 continue;
-            LevelHold& hold = g_levelHolds[g];
-            hold.name = m->GetName();
-            AddName(sPlayerbotAIConfig.LevelBracketsExcludeNames, hold.name, hold.inBrackets);
-            AddName(sPlayerbotAIConfig.ResetBotLevelExcludeNames, hold.name, hold.inReset);
+            ApplyLevelHold(g, m->GetName(), false);
         }
+    }
+
+    void HoldCoreRerolls(ObjectGuid guid, std::string const& name)
+    {
+        if (!name.empty())
+            ApplyLevelHold(guid, name, true);
+    }
+
+    void ReleaseCoreRerolls(ObjectGuid guid)
+    {
+        DropLevelHold(guid, true);
     }
 
     void ReleaseLevelRerolls(ObjectGuid guid)
     {
-        auto const it = g_levelHolds.find(guid);
-        if (it == g_levelHolds.end())
-            return;
-        LevelHold const& hold = it->second;
-        RemoveName(sPlayerbotAIConfig.LevelBracketsExcludeNames, hold.name, hold.inBrackets);
-        RemoveName(sPlayerbotAIConfig.ResetBotLevelExcludeNames, hold.name, hold.inReset);
-        g_levelHolds.erase(it);
+        DropLevelHold(guid, false);
     }
 
     void KeepRunTankDruidBear(Player* p)

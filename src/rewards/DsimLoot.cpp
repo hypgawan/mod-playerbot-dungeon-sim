@@ -22,7 +22,9 @@
 #include "WorldSession.h"
 
 #include "common/DsimConfig.h"
+#include "common/DsimRaid.h"
 #include "content/DsimContent.h"
+#include "rewards/DsimFactionProgress.h"
 #include "rewards/DsimProgression.h"
 
 #include <algorithm>
@@ -394,7 +396,9 @@ namespace PBDSim
             Progression const prog = LoadProgression(bot->GetGUID().GetCounter(), bot->GetLevel());
             if (bot->GetLevel() < prog.levelCap)                         // expansion-cap gate
                 return 0;
-            if (prog.tier < Cfg().LegendaryMinTier)                            // raid-progression gate
+            // Raid-progression gate: at level 60 the raid ladder is the faction's (DsimFactionProgress).
+            uint32 const tier = prog.levelCap == 60 ? FactionRaidTier(uint8(bot->GetTeamId())) : prog.tier;
+            if (tier < Cfg().LegendaryMinTier)
                 return 0;
             if (AverageEquipItemLevel(bot) < Cfg().LegendaryMinItemLevel)      // gear gate
                 return 0;
@@ -494,6 +498,26 @@ namespace PBDSim
 
         LOG_INFO("module", "[DungeonSim] Run #{} {}: awarded boss loot + progression to party.",
             run.id, run.name);
+    }
+
+    void AwardRaidBosses(Run const& run)
+    {
+        if (!Cfg().AwardEnabled)
+            return;
+        uint32 const gold = DsimRaid::PartialRaidGold(Cfg().AwardGoldCopper, run.bossesKilled, run.bossesTotal);
+        if (!gold)
+            return;
+        uint32 paid = 0;
+        for (ObjectGuid const& g : run.members)
+        {
+            Player* m = ObjectAccessor::FindPlayer(g);
+            if (!m || !m->IsInWorld() || !EligibleForBonusGear(m))
+                continue;
+            m->ModifyMoney(int32(gold));
+            ++paid;
+        }
+        LOG_INFO("module", "[DungeonSim] Run #{} {}: {} bosses of {} killed; paid {} copper to {} bot(s).",
+            run.id, run.name, run.bossesKilled, run.bossesTotal, gold, paid);
     }
 
     bool AwardGuildMissionMember(GuildMission const& mission, Player* bot)

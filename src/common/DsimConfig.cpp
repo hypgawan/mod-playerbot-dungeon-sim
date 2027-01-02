@@ -3,6 +3,7 @@
 #include "Config.h"
 #include "Log.h"
 
+#include "common/DsimRaid.h"
 #include "common/DsimRobust.h"
 #include "compat/IpBridge.h"
 #include "content/DsimContent.h"
@@ -44,6 +45,14 @@ namespace PBDSim
             Bound("StartupDelaySeconds", s.StartupDelaySeconds, 0u, 3600u);
             Bound("StageSeconds", s.StageSeconds, 0u, 600u);
             Bound("SimDurationMinutes", s.SimDurationMinutes, 1u, 600u);
+            Bound("Raids.MaxConcurrent", s.RaidsMaxConcurrent, 0u, 5u);
+            Bound("Raids.MaxRunMinutes", s.RaidsMaxRunMinutes, 30u, 600u);
+            Bound("Raids.MinRosterPercent", s.RaidsMinRosterPercent, 50u, 100u);
+            Bound("Raids.TankPercent", s.RaidsTankPercent, 1u, 50u);
+            Bound("Raids.HealerPercent", s.RaidsHealerPercent, 1u, 50u);
+            Bound("Raids.ClearsToAdvanceTier", s.RaidsClearsToAdvanceTier, 1u, 100u);
+            Bound("Raids.CoreSize", s.RaidsCoreSize, 0u, 200u);
+            Bound("Raids.CoreIdleDays", s.RaidsCoreIdleDays, 0u, 365u);
             Bound("ClearsToAdvanceTier", s.ClearsToAdvanceTier, 1u, 1000u);
             Bound("AwardItemsPerRun", s.AwardItemsPerRun, 0u, 10u);
             Bound("GuildMissions.ItemsPerBot", s.GuildMissionItemsPerBot, 0u, 10u);
@@ -71,6 +80,21 @@ namespace PBDSim
     Settings const& Cfg()
     {
         return s;
+    }
+
+    uint32 RaidMinItemLevel(uint32 mapId)
+    {
+        switch (mapId)
+        {
+            case 409: return s.RaidMinIlvlMoltenCore;
+            case 249: return s.RaidMinIlvlOnyxia;
+            case 309: return s.RaidMinIlvlZulGurub;
+            case 509: return s.RaidMinIlvlRuinsOfAhnQiraj;
+            case 469: return s.RaidMinIlvlBlackwingLair;
+            case 531: return s.RaidMinIlvlTempleOfAhnQiraj;
+            case 533: return s.RaidMinIlvlNaxxramas;
+            default:  return DsimRaid::DefaultMinItemLevel(mapId);
+        }
     }
 
     void LoadConfig()
@@ -115,6 +139,29 @@ namespace PBDSim
         s.GuildMissionResultSeconds = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.GuildMissions.ResultSeconds", 600);
 
         s.SimDurationMinutes = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.SimDurationMinutes", 30);
+        s.RaidsPhysical = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.Raids.Physical", true);
+        s.RaidsMaxConcurrent = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Raids.MaxConcurrent", 1);
+        s.RaidsMaxRunMinutes = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Raids.MaxRunMinutes", 240);
+        s.RaidsMinRosterPercent = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Raids.MinRosterPercent", 90);
+        s.RaidsTankPercent = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Raids.TankPercent", 10);
+        s.RaidsHealerPercent = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Raids.HealerPercent", 25);
+        s.RaidsClearsToAdvanceTier = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Raids.ClearsToAdvanceTier", 3);
+        s.RaidsCoreSize = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Raids.CoreSize", 50);
+        s.RaidsCoreIdleDays = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Raids.CoreIdleDays", 7);
+        s.RaidMinIlvlMoltenCore = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Raids.MinItemLevel.MoltenCore",
+            DsimRaid::DefaultMinItemLevel(409));
+        s.RaidMinIlvlOnyxia = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Raids.MinItemLevel.Onyxia",
+            DsimRaid::DefaultMinItemLevel(249));
+        s.RaidMinIlvlZulGurub = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Raids.MinItemLevel.ZulGurub",
+            DsimRaid::DefaultMinItemLevel(309));
+        s.RaidMinIlvlRuinsOfAhnQiraj = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Raids.MinItemLevel.RuinsOfAhnQiraj",
+            DsimRaid::DefaultMinItemLevel(509));
+        s.RaidMinIlvlBlackwingLair = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Raids.MinItemLevel.BlackwingLair",
+            DsimRaid::DefaultMinItemLevel(469));
+        s.RaidMinIlvlTempleOfAhnQiraj = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Raids.MinItemLevel.TempleOfAhnQiraj",
+            DsimRaid::DefaultMinItemLevel(531));
+        s.RaidMinIlvlNaxxramas = sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.Raids.MinItemLevel.Naxxramas",
+            DsimRaid::DefaultMinItemLevel(533));
         s.RequireRealAttunement = sConfigMgr->GetOption<bool>("PlayerbotDungeonSim.RequireRealAttunement", false);
         s.ProgressionPolicy = std::min<uint32>(2, sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.ProgressionPolicy", 1));
         s.ProgressionFixedState = std::min<uint32>(18, sConfigMgr->GetOption<uint32>("PlayerbotDungeonSim.ProgressionFixedState", 0));

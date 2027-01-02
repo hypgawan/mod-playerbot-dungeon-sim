@@ -18,10 +18,15 @@
 #include <string>
 #include <vector>
 
+class Player;
+
 namespace PBDSim
 {
     // Records the bots of a real run. Called when the run forms, before any bot enters a dungeon.
     void JournalAdd(Run const& run);
+
+    // Forgets one bot of the journal (a member dropped from a run that goes on).
+    void JournalDrop(ObjectGuid guid);
 
     // Number of bots in the journal.
     uint32 JournalSize();
@@ -39,8 +44,17 @@ namespace PBDSim
     // One sweep over the journal (loaded from the database on first use). `dryRun` changes nothing.
     RecoveryReport RecoverOrphans(bool dryRun);
 
-    // Bots inside a dungeon, with no human in their group, that are neither in a run nor journaled.
+    // Bots inside a dungeon, with no human in their group, that are neither in a run nor journaled, nor
+    // in a group whose mod-dungeon-clear clear is active, nor sent into a dungeon since the start.
     uint32 CountUntrackedBotsInDungeons();
+
+    // Remembers a bot teleported into a dungeon while the startup stray sweep is on (called before every
+    // teleport). Such a bot was sent there after the start (a `.dc test`, another module), so it is no
+    // leftover of the last session and the sweep leaves it alone.
+    void NoteDungeonEntry(Player* p, uint32 destMapId);
+
+    // The startup stray sweep is over: stops recording dungeon entries and forgets them.
+    void CloseStrayWindow();
 
     // Sends every such stray bot home. `lines` (optional) receives one description per bot.
     uint32 SweepStrays(bool dryRun, std::vector<std::string>* lines);

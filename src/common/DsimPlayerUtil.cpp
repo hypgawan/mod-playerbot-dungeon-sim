@@ -1,5 +1,7 @@
 #include "common/DsimPlayerUtil.h"
 
+#include "InstanceSaveMgr.h"
+#include "Item.h"
 #include "Map.h"
 #include "Player.h"
 #include "PlayerbotAI.h"
@@ -29,7 +31,39 @@ namespace PBDSim
         c.team = uint8(p->GetTeamId());
         c.tank = PlayerbotAI::IsTank(p);
         c.heal = PlayerbotAI::IsHeal(p, /*bySpec*/ true);   // see RoleOf
+        c.ilvl = AverageGearItemLevel(p);
         return c;
+    }
+
+    uint32 AverageGearItemLevel(Player* p)
+    {
+        if (!p)
+            return 0;
+        uint32 sum = 0, count = 0;
+        for (uint8 slot = EQUIPMENT_SLOT_START; slot < EQUIPMENT_SLOT_END; ++slot)
+        {
+            if (slot == EQUIPMENT_SLOT_BODY || slot == EQUIPMENT_SLOT_TABARD)
+                continue;
+            Item* item = p->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
+            ItemTemplate const* proto = item ? item->GetTemplate() : nullptr;
+            if (!proto)
+                continue;
+            sum += proto->ItemLevel;
+            ++count;
+        }
+        return count ? sum / count : 0;
+    }
+
+    bool SavedToRaid(Player* p, uint32 mapId)
+    {
+        if (!p)
+            return false;
+        // Classic raids have one difficulty; the player's raid difficulty covers the others.
+        Difficulty const difficulties[] = { REGULAR_DIFFICULTY, p->GetRaidDifficulty() };
+        for (Difficulty d : difficulties)
+            if (sInstanceSaveMgr->PlayerGetBoundInstance(p->GetGUID(), mapId, d))
+                return true;
+        return false;
     }
 
     bool OnInstanceMap(Player* p, uint32 mapId)

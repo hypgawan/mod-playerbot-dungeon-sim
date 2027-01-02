@@ -52,6 +52,23 @@ namespace PBDSim
 
         // ---- raids / sim mode ----
         uint32 SimDurationMinutes = 30;        // offscreen raid "run" length before award
+        bool   RaidsPhysical = true;           // raids dungeon-clear knows are run for real (else simulated)
+        uint32 RaidsMaxConcurrent = 1;         // physical raids in flight at once
+        uint32 RaidsMaxRunMinutes = 240;       // hard cap on a physical raid
+        uint32 RaidsMinRosterPercent = 90;     // share of the raid size a raid starts and carries on with
+        uint32 RaidsTankPercent = 10;          // tanks of a raid roster (leader included)
+        uint32 RaidsHealerPercent = 25;        // healers of a raid roster
+        uint32 RaidsClearsToAdvanceTier = 3;   // full clears of a faction's raid before its next one
+        uint32 RaidsCoreSize = 50;             // protected raiders per faction (0 = none)
+        uint32 RaidsCoreIdleDays = 7;          // a core raider without a raid this long leaves (0 = never)
+        // Lowest average equipped item level per raid (DsimRaid::DefaultMinItemLevel).
+        uint32 RaidMinIlvlMoltenCore = 58;
+        uint32 RaidMinIlvlOnyxia = 58;
+        uint32 RaidMinIlvlZulGurub = 58;
+        uint32 RaidMinIlvlRuinsOfAhnQiraj = 60;
+        uint32 RaidMinIlvlBlackwingLair = 63;
+        uint32 RaidMinIlvlTempleOfAhnQiraj = 70;
+        uint32 RaidMinIlvlNaxxramas = 76;
         bool   RequireRealAttunement = false;  // gate raids on the actual attune quest
 
         // ---- Individual Progression gate ----
@@ -90,6 +107,9 @@ namespace PBDSim
 
     // The current settings (the defaults above until the first LoadConfig).
     Settings const& Cfg();
+
+    // The lowest average equipped item level a bot needs for this raid map (0: none).
+    uint32 RaidMinItemLevel(uint32 mapId);
 
     // Reads every option, clamps them into working ranges, and refreshes what depends on them:
     // the prefixed bot account list and the content caches (re-read on `.reload config`).

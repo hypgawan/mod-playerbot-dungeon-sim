@@ -1,8 +1,8 @@
 # mod-playerbot-dungeon-sim
 
 An [AzerothCore](https://www.azerothcore.org/) module for [mod-playerbots](https://github.com/mod-playerbots/mod-playerbots)
-that makes random bots progress like players. Parties of bots clear real 5-man dungeons while they level, run
-offscreen ("simulated") raids at level cap, and gear up from what they loot. Only some bots run content at any
+that makes random bots progress like players. Parties of bots clear real 5-man dungeons while they level, raid groups
+of bots clear real raids at level cap, and they gear up from what they loot. Only some bots run content at any
 time, so the world fills with bots that are visibly geared and progressing. Players can also send their guild's
 bots into real dungeon runs (Guild Bot Missions).
 
@@ -94,9 +94,32 @@ Then rebuild (step 2). New settings appear in the `.conf.dist` files: copy the o
 
 - **Dungeons from level 15 to 60** (`MinBotLevel`). Bots run 5-mans that match their level, routed by faction (for example
   Ragefire Chasm for the Horde, the Stockade for the Alliance). Maps disabled in the `disables` table are skipped.
-- **Simulated raids at level 60**: MC, Onyxia, BWL, ZG/AQ20, AQ40, Naxxramas, credited offscreen while the bots keep
-  playing in the world. Upper Blackrock Spire is simulated too. A bot moves to the next raid after
-  `ClearsToAdvanceTier` clears of its current one. Bots of level 61 and above do not lead runs yet.
+- **Real raids at level 60**: MC, Onyxia, BWL, ZG/AQ20, AQ40. A raid group of free bots of one faction (20 or 40,
+  with `Raids.TankPercent` tanks and `Raids.HealerPercent` healers) enters the instance; mod-dungeon-clear drives it
+  between the bosses and playerbots' raid strategies play the fights. One raid at a time by default
+  (`Raids.MaxConcurrent`). A bot is picked only when its average item level reaches the raid's
+  `Raids.MinItemLevel.*` (58 for MC, 63 for BWL, 70 for AQ40...) and it is not saved to that raid this week. Naxxramas
+  (which mod-dungeon-clear does not know), Upper Blackrock Spire and every raid with `Raids.Physical = 0` stay
+  simulated: credited offscreen after `SimDurationMinutes`, while the bots keep playing in the world.
+- **A raid ladder per faction.** Playerbots re-levels and re-gears random bots too often for a ladder per bot, so
+  each faction climbs it: its level-60 bots raid the faction's raid, and after `Raids.ClearsToAdvanceTier` (3) full
+  clears the faction moves on to the next one. The first clear of each raid by each faction is logged, like a world
+  first. When the faction's raid is out of reach for a tank (progression gate, gear, raid save), it leads the highest
+  lower raid it can, then level-60 dungeons; those runs do not move the faction up. Bots of level 61 and above do not
+  lead runs yet.
+- **A protected raider core.** Bots that took part in a raid form a core of up to `Raids.CoreSize` (50) per faction,
+  kept out of playerbots' level resets and periodic re-randomizing, so what they loot stays on them and the later
+  raids' gear floors can be reached. Raids pick core raiders first. A raider leaves after `Raids.CoreIdleDays` (7)
+  without a raid. Those bots stay at level 60; playerbots balances its level brackets with the other bots.
+- **Molten Core with mod-individual-progression**: with `IndividualProgression.MoltenCore.ManualRuneHandling = 1` (its
+  default), Majordomo Executus only comes once the Runes of the Firelord are doused. After each boss, a bot of the
+  raid douses its rune, like a player with the Aqual Quintessence. Only this module's raids do it: in a raid you lead,
+  the runes are yours.
+- **Majordomo's chest.** Majordomo drops nothing: his reward is the Cache of the Firelord, which mod-dungeon-clear skips
+  with `DungeonClear.IgnoreChests = 1`. A bot of the raid opens it; the group's loot rules apply, so the items over
+  the threshold are rolled for by the raid.
+- **Boss count.** A run counts as cleared when mod-dungeon-clear counts every boss, or when the instance itself reports
+  every encounter done (Majordomo is defeated without dying).
 - **Gear from real loot.** Bots keep what they loot in the run. A fully cleared run also pays gold and a ladder
   credit. If you want a faster climb, `AwardItemsPerRun` (off by default) adds guaranteed upgrades from the bosses'
   real loot tables, among the items the bot can wear. Legendaries are possible but very rare, and only for geared bots
@@ -127,6 +150,7 @@ Everything is tunable in `conf/mod_playerbot_dungeon_sim.conf.dist`.
 | `.dngsim start` | GM | Force a run to form now |
 | `.dngsim stop <runId>` | GM | Recall a run |
 | `.dngsim cleanup [dry]` | GM | Send home bots left in dungeons after a crash (`dry`: only report) |
+| `.dngsim start raid <mc\|ony\|bwl\|zg\|aq20\|aq40>` | GM | Form a physical raid now, whatever the raid ladders say (gear, raid save, roles and `Raids.MaxConcurrent` still apply) |
 | `.dngsim cleanup strays [dry]` | GM | Send home bots standing alone in a dungeon (no run, no human in the group) |
 | `.dngsim mission roster` | Player | List the eligible bots of your guild |
 | `.dngsim mission dungeons` | Player | List the dungeons open to missions, with the `templateId` that `mission send` needs |
@@ -158,7 +182,9 @@ Timeline (last 6 of 6):
 - Dungeons with scripted steps also show `| Objectives: done/total` (for example Sunken Temple's defenders and statues):
   the clear goes on after the last boss until those are done. Objectives are not needed for the pay.
 - A real 5-man run is **paid only when every boss died**. A wipe, a timeout, a stall or a clear that stopped early pays
-  nothing, and the timeline says why.
+  nothing, and the timeline says why. A raid that did not clear pays each bot its share of the gold for the bosses
+  killed, without the ladder credit.
+- `.dngsim status` also shows where each faction is on the raid ladder and how many raiders its core holds.
 - Simulated raids are timed: they have a bot list but no clear state. A guild mission shows its state and, while it
   runs, the id of its run: `.dngsim status <run id>` then gives the clear state.
 - Run history is kept in memory (the last 10 runs) and lost on restart. Guild missions are saved, but their run does
@@ -172,7 +198,8 @@ player in it.
 - **Shutdown**: shortly before a scheduled shutdown or restart, every run is recalled and the bots go home.
 - **Crash**: bots sent into dungeons are recorded in the database. After a crash, a sweep sends any of them still
   inside a dungeon to their hearthstone location (offline bots when they log in). Right after a start, bots left
-  alone in dungeons by an earlier session are sent home too.
+  alone in dungeons by an earlier session are sent home too; bots in a group with an active mod-dungeon-clear clear
+  (a `.dc test`, for example) and bots sent into a dungeon since the start are left alone.
 - **Broken runs** end on their own and the bots go home: the leader or another member gone for 10 seconds, the
   leader unable to enter the dungeon, or no progress for `Safety.StallMinutes`. Before that, an all-bot party with no progress for
   `Safety.StallRecoverMinutes` is taken out of combat and sent back to the dungeon entrance, where the clear goes on
@@ -193,9 +220,11 @@ player in it.
   memory only, your config file is not changed), so these two options leave it alone until the run ends.
 - **If a bot is re-leveled anyway** (for example by a GM command), the run ends at once (`Aborted: playerbots re-...`)
   when a member is more than `LevelBandWidth` levels under the dungeon's minimum level, or when the party no longer has
-  a tank or a healer. A raid sim only drops the members under its level.
+  a tank or a healer. A raid sim only drops the members under its level; a real raid also sends them home and goes on,
+  until fewer than `Raids.MinRosterPercent` of its bots are left.
 - **Party make-up**: a dungeon party is always one tank, one healer (picked by talents: any healing spec) and three DPS; without them no run starts (a raid
-  sim may fill DPS slots with extra tanks or healers).
+  sim may fill DPS slots with extra tanks or healers). A real raid leaves only with its full count of tanks and healers
+  and at least `Raids.MinRosterPercent` (90 %) of its size; missing DPS slots go to extra healers, then tanks.
 - **Party level**: a dungeon's minimum level only lets a party in; players run it a few levels under its maximum. A
   5-player dungeon is picked for a tank at least `TankLevelsBelowMax` (3) levels under its `max_level` (never under
   its `min_level`), and the other members are at most `MemberLevelsBelowTankFloor` (2) levels under that. With the
@@ -220,12 +249,12 @@ modules on one shared path (older exceptions: `loader.h`, `compat/IpBridge.*`, `
 
 | Folder | Content |
 |---|---|
-| `common/` | Settings (`Cfg()`), shared types, player helpers, pure robustness rules (`DsimRobust.h`) |
+| `common/` | Settings (`Cfg()`), shared types, player helpers, pure robustness rules (`DsimRobust.h`), pure raid rules (`DsimRaid.h`) |
 | `compat/` | `IpBridge` (the only file that includes mod-individual-progression), the "bot is busy" registry |
 | `content/` | Dungeon templates, `disables` table, progression gate, content ladder |
-| `rewards/` | Ladder progression, run and mission awards, personal loot |
+| `rewards/` | Ladder progression (per bot for dungeons, per faction for raids: `DsimFactionProgress`), run and mission awards, personal loot |
 | `social/` | City staging and channel announces |
-| `runs/` | Runs in flight and their state machine (`DsimRunManager`), forming runs (`DsimFormation`), guards against playerbots maintenance (`DsimRunGuards`) |
+| `runs/` | Runs in flight and their state machine (`DsimRunManager`), forming runs (`DsimFormation`), guards against playerbots maintenance (`DsimRunGuards`), raid scripting (`DsimRaidScripts`: Molten Core runes and Majordomo's chest), the protected raider core (`DsimRaidCore`) |
 | `safety/` | Crash journal, recovery and stray sweeps, pure decision rules (`DsimSafety.h`) |
 | `missions/` | Guild missions |
 | `monitoring/` | Clear sampling, run history, status views |

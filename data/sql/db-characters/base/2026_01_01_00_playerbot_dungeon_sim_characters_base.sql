@@ -44,3 +44,28 @@ CREATE TABLE IF NOT EXISTS `playerbot_guild_mission_member` (
   KEY `idx_guid_rewarded` (`guid`,`rewarded`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS `playerbot_dungeon_sim_faction_progress` (
+  `team`    TINYINT UNSIGNED NOT NULL COMMENT '0 Alliance, 1 Horde (TeamId)',
+  `tier`    INT UNSIGNED     NOT NULL DEFAULT 1,
+  `clears`  INT UNSIGNED     NOT NULL DEFAULT 0,
+  `updated` INT UNSIGNED     NOT NULL DEFAULT 0 COMMENT 'unix time',
+  PRIMARY KEY (`team`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `playerbot_dungeon_sim_raid_first` (
+  `team`       TINYINT UNSIGNED  NOT NULL COMMENT '0 Alliance, 1 Horde (TeamId)',
+  `map_id`     SMALLINT UNSIGNED NOT NULL,
+  `cleared_at` INT UNSIGNED      NOT NULL COMMENT 'unix time',
+  `leader`     VARCHAR(12)       NOT NULL DEFAULT '' COMMENT 'name of the raid leader',
+  PRIMARY KEY (`team`, `map_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `playerbot_dungeon_sim_raid_core` (
+  `guid`      INT UNSIGNED     NOT NULL COMMENT 'characters.guid of the bot',
+  `team`      TINYINT UNSIGNED NOT NULL COMMENT '0 Alliance, 1 Horde (TeamId)',
+  `joined_at` INT UNSIGNED     NOT NULL COMMENT 'unix time',
+  `raided_at` INT UNSIGNED     NOT NULL COMMENT 'unix time of its last raid',
+  `ilvl`      SMALLINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'average gear item level, last seen',
+  PRIMARY KEY (`guid`),
+  KEY `idx_team` (`team`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

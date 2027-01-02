@@ -84,6 +84,7 @@ namespace PBDSim
         uint8 state = RUN_ENTERING;
         uint8 mode = RUN_MODE_REAL;
         uint32 guildId = 0;      // non-zero if this is a guild run
+        uint8 team = 0;          // TeamId of the leader when the run formed (the raid ladder's faction)
         uint64 missionId = 0;    // non-zero: the run of this guild mission (DsimGuildMissions)
         uint32 stateMs = 0;
         uint32 totalMs = 0;
@@ -124,6 +125,11 @@ namespace PBDSim
         std::string outcome;          // set when the run ends
         bool cleared = false;         // every boss was killed (the run was paid)
         bool interrupted = false;     // ended by the server, not by the party (shutdown, module disabled)
+        bool raid = false;            // a physical raid (RUN_MODE_REAL, a raid group, see DsimRaid.h)
+        uint32 minParty = 0;          // members a raid needs inside to start and online to carry on
+        std::vector<uint32> dousedRunes;   // Molten Core runes a member doused (entries, see DsimRaidScripts)
+        bool cacheOpened = false;          // the raid's end-of-encounter chest was opened (DsimRaidScripts)
+        uint8 cacheTries = 0;              // attempts at opening it that did not take
     };
 
     // Records a notable event in the run's timeline (shown by `.dngsim status <id>`).
@@ -187,6 +193,7 @@ namespace PBDSim
         uint8 team = 0;     // TeamId
         bool tank = false;
         bool heal = false;
+        uint32 ilvl = 0;    // AverageGearItemLevel
     };
 }
 

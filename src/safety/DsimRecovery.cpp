@@ -1,5 +1,6 @@
 #include "safety/DsimRecovery.h"
 
+#include "DBCStores.h"
 #include "DatabaseEnv.h"
 #include "Field.h"
 #include "QueryResult.h"
@@ -10,6 +11,9 @@
 #include "ObjectAccessor.h"
 #include "Player.h"
 
+// Public API of the patched mod-dungeon-clear (IsClearActive).
+#include "DungeonClearControl.h"
+
 #include "common/DsimConfig.h"
 #include "common/DsimPlayerUtil.h"
 #include "monitoring/DsimMonitor.h"
@@ -18,6 +22,7 @@
 
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace PBDSim
@@ -34,6 +39,10 @@ namespace PBDSim
 
         std::unordered_map<uint32, JournalEntry> g_journal;   // bot guid (low part) -> entry
         bool g_journalLoaded = false;
+
+        // Bots teleported into a dungeon since the start (guid low part), while the stray sweep runs.
+        std::unordered_set<uint32> g_enteredSinceStart;
+        bool g_strayWindowOpen = true;
 
         void JournalForget(uint32 guid)
         {
@@ -94,7 +103,11 @@ namespace PBDSim
             {
                 if (!p->IsInWorld() || p->IsBeingTeleported() || IsHumanPlayer(p) || !p->GetMap() || !p->GetMap()->IsDungeon())
                     return;
-                if (g_journal.count(p->GetGUID().GetCounter()) || InAnyRun(p->GetGUID()))
+                uint32 const low = p->GetGUID().GetCounter();
+                if (g_journal.count(low) || g_enteredSinceStart.count(low) || InAnyRun(p->GetGUID()))
+                    return;
+                // A clear in progress (a `.dc test`, a raid of another module) drives this bot.
+                if (DungeonClearControl::IsClearActive(p))
                     return;
                 Group* group = p->GetGroup();
                 if (!group || !GroupHasHuman(group))
@@ -120,6 +133,11 @@ namespace PBDSim
                 "REPLACE INTO playerbot_dungeon_sim_active_bot (guid, run_id, map_id, started_at) "
                 "VALUES ({}, {}, {}, {})", g.GetCounter(), run.id, run.mapId, now);
         }
+    }
+
+    void JournalDrop(ObjectGuid guid)
+    {
+        JournalForget(guid.GetCounter());
     }
 
     uint32 JournalSize()
@@ -192,6 +210,21 @@ namespace PBDSim
             }
         }
         return report;
+    }
+
+    void NoteDungeonEntry(Player* p, uint32 destMapId)
+    {
+        if (!g_strayWindowOpen || !p || p->GetMapId() == destMapId)
+            return;   // a move inside the same map is no entry
+        MapEntry const* entry = sMapStore.LookupEntry(destMapId);
+        if (entry && entry->IsDungeon())
+            g_enteredSinceStart.insert(p->GetGUID().GetCounter());
+    }
+
+    void CloseStrayWindow()
+    {
+        g_strayWindowOpen = false;
+        g_enteredSinceStart.clear();
     }
 
     uint32 CountUntrackedBotsInDungeons()
