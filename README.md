@@ -127,6 +127,10 @@ Then rebuild (step 2). New settings appear in the `.conf.dist` files: copy the o
   playerbots' memory and checked every minute; playerbots' config file is not changed, and is used again without that
   module, with `ProgressionPolicy = 0` or `GearCap.Enabled = 0`. The cap applies at a bot's next re-gear. After a
   start, until a human logs in, the state is `ProgressionOfflineState`: raise it when you move to the next expansion.
+  Without mod-individual-progression, set `Playerbots.RandomGearScoreLimit` in `playerbots.conf` yourself (for example
+  63 for level-60 bots), or the raids' gear floors will not hold. Either way, a bot takes a new cap at its next full
+  re-gear (playerbots' level-bracket rebalancing or level reset); its periodic refreshes keep the gear it wears when
+  `Playerbots.EquipAndSpecPersistence = 1`. The raider core is kept out of those resets, so its raiders keep their loot.
 - **Molten Core with mod-individual-progression**: with `IndividualProgression.MoltenCore.ManualRuneHandling = 1` (its
   default), Majordomo Executus only comes once the Runes of the Firelord are doused. After each boss, a bot of the
   raid douses its rune, like a player with the Aqual Quintessence. Only this module's raids do it: in a raid you lead,
