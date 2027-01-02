@@ -109,6 +109,15 @@ namespace DsimRobust
         return msSinceProgress >= std::uint64_t(reportMinutes) * 60u * 1000u;
     }
 
+    // Whether an all-bot clear that dungeon-clear has held paused for `pausedMs` (a door it cannot
+    // open: no player will open it or resume the clear) is ended now. Uses the stall recovery delay,
+    // since a regroup at the entrance does not lift the pause. Off when `recoverMinutes` is 0 (the
+    // stall limit still ends the run).
+    inline bool PausedClearExpired(std::uint64_t pausedMs, std::uint32_t recoverMinutes)
+    {
+        return recoverMinutes > 0 && pausedMs >= std::uint64_t(recoverMinutes) * 60u * 1000u;
+    }
+
     // Whether a clear that made no progress for `msSinceProgress` gets regrouped at the entrance now.
     // Off when `recoverMinutes` is 0, when the run already used its `maxRecoveries`, or when the stall
     // limit (if on) would end the run first.

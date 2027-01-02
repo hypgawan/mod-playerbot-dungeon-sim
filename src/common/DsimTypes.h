@@ -106,6 +106,9 @@ namespace PBDSim
         uint64 progressMs = 0;        // time since the clear started or the last progress (boss, objective, leader moved)
         bool stallReported = false;   // the no-progress diagnostics were logged for the current stall
         uint32 stallRecoveries = 0;   // stalls answered by a regroup at the entrance so far
+        bool clearPaused = false;     // last sample: dungeon-clear holds the clear paused (a door it cannot open...)
+        std::string pauseDetail;      // dungeon-clear's reason for that pause
+        uint64 pausedMs = 0;          // how long an all-bot clear has been held paused
         bool clearActive = true;      // last IsClearActive answer (refreshed with each sample)
         std::string lastClearCategory;
         std::string lastVetoNote;     // last "Blocked a teleport" note, to rate-limit repeats

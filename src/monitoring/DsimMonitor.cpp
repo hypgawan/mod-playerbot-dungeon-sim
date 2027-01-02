@@ -156,8 +156,11 @@ namespace PBDSim
     void SampleClear(Run& run, Player* leader)
     {
         DungeonClearControl::ClearSnapshot snap;
+        run.clearPaused = false;
         if (!leader || !DungeonClearControl::DescribeClear(leader, snap) || !snap.found)
             return;
+        run.clearPaused = snap.enabled && snap.paused;
+        run.pauseDetail = snap.detail;
 
         if (snap.bossesTotal > 0)
         {

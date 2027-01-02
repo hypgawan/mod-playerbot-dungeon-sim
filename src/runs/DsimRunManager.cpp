@@ -646,8 +646,8 @@ namespace PBDSim
             if (!inside.ref || inside.alive == 0 ||
                 !DsimRobust::StallRecoveryDue(run.progressMs, Cfg().StallRecoverMinutes, Cfg().StallMinutes,
                                               run.stallRecoveries, Cfg().MaxStallRecoveries) ||
-                !AllBotRun(run) || PartyUnderAttack(run, inside.ref))
-                return;
+                run.clearPaused || !AllBotRun(run) || PartyUnderAttack(run, inside.ref))
+                return;   // a paused clear stays paused at the entrance: PausedClearExpired ends it
             ++run.stallRecoveries;   // counted even when refused, so a refusal is not retried every sample
             uint32 const minutes = uint32(run.progressMs / (MINUTE * IN_MILLISECONDS));
             LogRunDiagnostics(run, "no progress, regrouping at the entrance");
@@ -676,6 +676,8 @@ namespace PBDSim
             {
                 run.sampleMs = 0;
                 SampleClear(run, leader);
+                if (run.clearPaused && !AllBotRun(run))
+                    run.clearPaused = false;   // the player in the party resumes it (or ends the run)
                 run.clearActive = ClearStillActive(run);   // polled with the sample, not every tick
                 UpdateProgressAnchor(run, leader);
                 if (run.mode == RUN_MODE_REAL)
@@ -730,6 +732,17 @@ namespace PBDSim
                 {
                     run.stallReported = true;
                     LogRunDiagnostics(run, "no progress");
+                }
+                run.pausedMs = run.clearPaused ? run.pausedMs + diff : 0;
+                if (DsimRobust::PausedClearExpired(run.pausedMs, Cfg().StallRecoverMinutes))
+                {
+                    std::string const why = run.pauseDetail.empty() ? std::string("no reason given") : run.pauseDetail;
+                    LogRunDiagnostics(run, "paused by dungeon-clear, ending the run");
+                    LOG_WARN("module", "[DungeonSim] Run #{} {}: dungeon-clear has held the clear paused for {} "
+                        "min ({}); ending it.", run.id, run.name, Cfg().StallRecoverMinutes, why);
+                    Note(run, "No rewards: the run failed");
+                    EndRun(run, "Paused (" + why + ")");
+                    return;
                 }
                 if (DsimRobust::ClearStalled(run.progressMs, Cfg().StallMinutes))
                 {

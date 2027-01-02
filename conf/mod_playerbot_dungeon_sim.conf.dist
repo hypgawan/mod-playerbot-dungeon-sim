@@ -687,6 +687,9 @@ PlayerbotDungeonSim.Safety.StallRecoverMinutes = 15
 #    PlayerbotDungeonSim.Safety.MaxStallRecoveries
 #        How many times StallRecoverMinutes may restart one run from the entrance. A party that stalls
 #        again after the last restart is ended by StallMinutes.
+#        A clear that dungeon-clear holds paused in an all-bot party (a closed door the bots cannot
+#        open) is not restarted, since the pause survives the regroup: it is ended once it has been
+#        paused for StallRecoverMinutes (or by StallMinutes when StallRecoverMinutes is 0).
 #
 #        Default: 2
 #

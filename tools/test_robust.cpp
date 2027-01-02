@@ -86,6 +86,11 @@ int main()
     CHECK(StallRecoveryDue(15u * 60000u, 15, 0, 0, 2));        // stall limit off
     CHECK(!StallRecoveryDue(30u * 60000u, 20, 20, 0, 2));      // the stall limit ends the run first
 
+    CHECK(!PausedClearExpired(0, 15));
+    CHECK(!PausedClearExpired(15u * 60000u - 1, 15));
+    CHECK(PausedClearExpired(15u * 60000u, 15));
+    CHECK(!PausedClearExpired(600u * 60000u, 0));                // off: StallMinutes ends it
+
     CHECK(!MissionExpired(1000, 500, 7));
     CHECK(!MissionExpired(1000, 1000 + 6 * 86400, 7));
     CHECK(MissionExpired(1000, 1000 + 7 * 86400, 7));
