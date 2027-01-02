@@ -17,6 +17,10 @@
 
 namespace PBDSim
 {
+    // `.dngsim reset raids`: both factions back to state 0 with no clear, and the first-clear records
+    // forgotten (tables playerbot_dungeon_sim_faction_progress and playerbot_dungeon_sim_raid_first).
+    void ResetFactionProgress();
+
     // The faction's individual-progression state (0 start ... 7 Naxxramas done; DsimRaid::IpState).
     // `team`: a TeamId.
     uint32 FactionRaidTier(uint8 team);

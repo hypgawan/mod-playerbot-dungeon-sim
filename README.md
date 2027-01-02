@@ -172,6 +172,7 @@ Everything is tunable in `conf/mod_playerbot_dungeon_sim.conf.dist`.
 | `.dngsim cleanup [dry]` | GM | Send home bots left in dungeons after a crash (`dry`: only report) |
 | `.dngsim start raid <mc\|ony\|bwl\|zg\|aq20\|aq40>` | GM | Form a physical raid now, whatever the raid ladders say (gear, raid save, roles and `Raids.MaxConcurrent` still apply) |
 | `.dngsim cleanup strays [dry]` | GM | Send home bots standing alone in a dungeon (no run, no human in the group) |
+| `.dngsim reset raids confirm` | GM | The bots' raid progression from scratch: both factions back to progression 0, first clears forgotten, raider core emptied, random bots' raid saves removed (players' characters untouched). Refused while a raid runs; without `confirm` it only says what it would do |
 | `.dngsim mission roster` | Player | List the eligible bots of your guild |
 | `.dngsim mission dungeons` | Player | List the dungeons open to missions, with the `templateId` that `mission send` needs |
 | `.dngsim mission send <templateId> [names]` | Player | Send a five-bot party on a mission; optionally pick the five bots by name |

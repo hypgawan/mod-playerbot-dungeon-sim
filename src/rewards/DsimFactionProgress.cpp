@@ -111,6 +111,17 @@ namespace PBDSim
         }
     }
 
+    void ResetFactionProgress()
+    {
+        Load();
+        g_factions[0] = FactionState();
+        g_factions[1] = FactionState();
+        g_firsts.clear();
+        CharacterDatabase.Execute("DELETE FROM playerbot_dungeon_sim_faction_progress");
+        CharacterDatabase.Execute("DELETE FROM playerbot_dungeon_sim_raid_first");
+        LOG_INFO("module", "[DungeonSim] Raid ladder reset: both factions back to progression 0, first clears forgotten.");
+    }
+
     uint32 FactionRaidTier(uint8 team)
     {
         if (!RaidLadderApplies())

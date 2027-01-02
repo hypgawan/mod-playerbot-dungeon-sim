@@ -2,10 +2,13 @@
 
 #include "DatabaseEnv.h"
 #include "Field.h"
+#include "CharacterCache.h"
 #include "GameTime.h"
+#include "InstanceSaveMgr.h"
 #include "Log.h"
 #include "ObjectAccessor.h"
 #include "Player.h"
+#include "PlayerbotAIConfig.h"
 #include "Playerbots.h"
 #include "QueryResult.h"
 #include "RandomPlayerbotMgr.h"
@@ -254,5 +257,49 @@ namespace PBDSim
         return "Raider core: Alliance " + std::to_string(TeamSize(uint8(TEAM_ALLIANCE))) + ", Horde " +
             std::to_string(TeamSize(uint8(TEAM_HORDE))) + " (of " + std::to_string(Cfg().RaidsCoreSize) +
             " each, kept out of playerbots' level and gear resets)";
+    }
+
+    uint32 ClearRaidCore()
+    {
+        Load();
+        uint32 const n = uint32(g_core.size());
+        for (auto const& [guid, raider] : g_core)
+            ReleaseCoreRerolls(guid);
+        g_core.clear();
+        CharacterDatabase.Execute("DELETE FROM playerbot_dungeon_sim_raid_core");
+        LOG_INFO("module", "[DungeonSim] Raider core reset: {} raider(s) released.", n);
+        return n;
+    }
+
+    uint32 UnbindRandomBotRaids()
+    {
+        uint32 removed = 0;
+        QueryResult r = CharacterDatabase.Query(
+            "SELECT DISTINCT ci.guid, i.map, i.difficulty FROM character_instance ci "
+            "JOIN instance i ON i.id = ci.instance WHERE i.map IN (409, 249, 469, 309, 509, 531, 533)");
+        if (!r)
+            return 0;
+        do
+        {
+            Field* f = r->Fetch();
+            uint32 const low = f[0].Get<uint32>();
+            uint32 const mapId = f[1].Get<uint32>();
+            uint8 const diff = f[2].Get<uint8>();
+            ObjectGuid const guid = ObjectGuid::Create<HighGuid::Player>(low);
+            // A random bot account, logged in or not (IsRandomBot only knows the bots of the current
+            // rotation): never a player's character nor an alt bot.
+            if (diff >= MAX_DIFFICULTY ||
+                !sPlayerbotAIConfig.IsInRandomAccountList(sCharacterCache->GetCharacterAccountIdByGuid(guid)))
+                continue;
+            Difficulty const difficulty = Difficulty(diff);
+            // PlayerUnbindInstance expects the bot's bind storage: only binds the manager knows.
+            if (!sInstanceSaveMgr->PlayerGetBoundInstance(guid, mapId, difficulty))
+                continue;
+            sInstanceSaveMgr->PlayerUnbindInstance(guid, mapId, difficulty, true,
+                ObjectAccessor::FindConnectedPlayer(guid));
+            ++removed;
+        } while (r->NextRow());
+        LOG_INFO("module", "[DungeonSim] Raid saves reset: {} random bot save(s) removed.", removed);
+        return removed;
     }
 }

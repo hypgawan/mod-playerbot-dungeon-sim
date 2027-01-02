@@ -1,4 +1,4 @@
-// `.dngsim` chat commands: the GM tools (status, start, stop, cleanup).
+// `.dngsim` chat commands: the GM tools (status, start, stop, cleanup, reset).
 // The `.dngsim mission *` handlers live in DsimMissionCommands.cpp.
 
 #include "Chat.h"
@@ -9,6 +9,7 @@
 #include "World.h"
 
 #include "common/DsimConfig.h"
+#include "common/DsimRaid.h"
 #include "missions/DsimGuildMissions.h"
 #include "missions/DsimMissionState.h"
 #include "monitoring/DsimMonitor.h"
@@ -42,8 +43,13 @@ public:
             { "status",   HandleMissionStatus,   SEC_PLAYER, Console::No },
             { "detail",   HandleMissionDetail,   SEC_PLAYER, Console::No },
         };
+        static ChatCommandTable reset =
+        {
+            { "raids", HandleResetRaids, SEC_GAMEMASTER, Console::Yes },
+        };
         static ChatCommandTable sub =
         {
+            { "reset", reset },
             { "mission", mission },
             { "status", HandleStatus, SEC_GAMEMASTER, Console::Yes },
             { "start",  HandleStart,  SEC_GAMEMASTER, Console::Yes },
@@ -142,6 +148,33 @@ public:
         if (Cfg().RecoveryEnable && JournalSize() > 0)
             handler->PSendSysMessage("Recovery journal: {} bot(s) tracked (see .dngsim cleanup).", JournalSize());
         handler->SendSysMessage("Use .dngsim status <id> for details.");
+        return true;
+    }
+
+    // .dngsim reset raids [confirm]   the bots' raid progression from scratch: both factions' ladder,
+    // the first clears, the raider core and the random bots' raid saves. Without `confirm` it only
+    // says what it would do. Refused while a raid of the ladder is in flight.
+    static bool HandleResetRaids(ChatHandler* handler, Optional<std::string> confirm)
+    {
+        if (!confirm || *confirm != "confirm")
+        {
+            handler->SendSysMessage("This resets the bots' raid progression: both factions back to progression 0, the "
+                "first clears forgotten, the raider core emptied, the random bots' raid saves removed. "
+                "Type `.dngsim reset raids confirm` to do it.");
+            return true;
+        }
+        for (Run const& r : Runs())
+            if (DsimRaid::IsLadderRaid(r.mapId))
+            {
+                handler->PSendSysMessage("Raid run #{} ({}) is in flight: stop it first (.dngsim stop {}), or wait for it.",
+                    r.id, r.name, r.id);
+                return true;
+            }
+        ResetFactionProgress();
+        uint32 const raiders = ClearRaidCore();
+        uint32 const saves = UnbindRandomBotRaids();
+        handler->PSendSysMessage("Raid progression reset: both factions at progression 0, first clears forgotten, "
+            "{} raider(s) released from the core, {} random bot raid save(s) removed.", raiders, saves);
         return true;
     }
 

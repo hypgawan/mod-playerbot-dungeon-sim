@@ -29,6 +29,15 @@ namespace PBDSim
     // Keeps the holds and the randomize delay up and lets idle or re-leveled raiders go.
     void TickRaidCore(uint32 diff);
 
+    // `.dngsim reset raids`: every raider leaves the core (playerbots may re-level and re-gear it
+    // again). Returns how many left.
+    uint32 ClearRaidCore();
+
+    // `.dngsim reset raids`: the random bots' saves to the level-60 ladder raids (Molten Core ...
+    // Naxxramas), all difficulties, are removed, online or not. Players' characters are never touched.
+    // Returns how many saves were removed.
+    uint32 UnbindRandomBotRaids();
+
     // One line for `.dngsim status`.
     std::string DescribeRaidCore();
 }
